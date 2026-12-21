@@ -8,7 +8,7 @@ export type VisualStyle =
   | 'noir-thriller'
   | 'documentary';
 
-export type VideoProvider = 'veo' | 'fal-kling' | 'fal-wan' | 'image-kenburns' | 'local';
+export type VideoProvider = 'free-ai-motion' | 'veo' | 'fal-kling' | 'fal-wan' | 'image-kenburns' | 'local';
 
 export type AssetStatus = 'idle' | 'queued' | 'generating' | 'downloading' | 'ready' | 'error';
 

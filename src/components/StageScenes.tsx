@@ -25,10 +25,11 @@ interface StageScenesProps {
 }
 
 const PROVIDERS: Array<{ id: VideoProvider; label: string }> = [
-  { id: 'veo', label: 'Google Gemini Omni 1.2 (API)' },
-  { id: 'fal-kling', label: 'Fal.ai Kling 2.1 (API)' },
-  { id: 'fal-wan', label: 'Fal.ai Wan Video (API)' },
-  { id: 'image-kenburns', label: 'AI Image + Motion (Budget)' },
+  { id: 'free-ai-motion', label: 'Free AI Image + Motion (0 Cost)' },
+  { id: 'veo', label: 'Google Gemini Omni 1.2 (Paid API)' },
+  { id: 'fal-kling', label: 'Fal.ai Kling 2.1 (Paid API)' },
+  { id: 'fal-wan', label: 'Fal.ai Wan Video (Paid API)' },
+  { id: 'image-kenburns', label: 'Nano Banana / Flux + Motion' },
 ];
 
 export function StageScenes({
@@ -40,7 +41,7 @@ export function StageScenes({
   onNextStage,
 }: StageScenesProps) {
   const [inspectSceneId, setInspectSceneId] = useState<string | null>(null);
-  const [globalProvider, setGlobalProvider] = useState<VideoProvider>('veo');
+  const [globalProvider, setGlobalProvider] = useState<VideoProvider>('free-ai-motion');
 
   const updateScene = (sceneId: string, patch: Partial<SceneItem>) => {
     onUpdateProject({

@@ -53,7 +53,7 @@ export function StageStory({
       cameraMovement: 'Slow cinematic dolly-in',
       lightingMood: 'Warm golden hour lighting',
       characterIds: project.characters[0] ? [project.characters[0].id] : [],
-      provider: 'veo',
+      provider: 'free-ai-motion',
       videoStatus: 'idle',
       audioStatus: 'idle',
       progress: 0,

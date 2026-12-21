@@ -27,6 +27,7 @@ import {
 } from '../electron/services/storage';
 import {
   generateImageWithGemini,
+  generateImageWithPollinations,
   generateStoryWithGemini,
   generateVideoWithVeo,
   testGeminiConnection,
@@ -219,12 +220,25 @@ export function studioBackendPlugin(): Plugin {
             const outPath = path.join(projDir, 'characters', `${body.character.id}.png`);
             const prompt = compileCharacterReferencePrompt(body.character, body.style, body.styleBible);
 
+            let generated = false;
             if (settings.geminiApiKey?.trim()) {
-              await generateImageWithGemini(prompt, '1:1', outPath, settings);
-            } else if (settings.falApiKey?.trim()) {
-              await generateImageWithFal(prompt, '1:1', body.character.seed, outPath, settings);
-            } else {
-              throw new Error('Add a Gemini or Fal.ai API key in Settings to generate AI portraits, or upload a photo.');
+              try {
+                await generateImageWithGemini(prompt, '1:1', outPath, settings);
+                generated = true;
+              } catch {
+                // fallback
+              }
+            }
+            if (!generated && settings.falApiKey?.trim()) {
+              try {
+                await generateImageWithFal(prompt, '1:1', body.character.seed, outPath, settings);
+                generated = true;
+              } catch {
+                // fallback
+              }
+            }
+            if (!generated) {
+              await generateImageWithPollinations(prompt, '1:1', body.character.seed, outPath);
             }
             return sendJson(res, 200, {
               referenceImagePath: outPath,
@@ -272,19 +286,37 @@ export function studioBackendPlugin(): Plugin {
               });
             }
 
-            if (scene.provider === 'image-kenburns') {
-              if (settings.geminiApiKey?.trim()) {
-                await generateImageWithGemini(prompt, body.project.aspectRatio, imageOut, settings);
-              } else if (settings.falApiKey?.trim()) {
-                await generateImageWithFal(
+            if (scene.provider === 'free-ai-motion' || scene.provider === 'image-kenburns') {
+              let imgReady = false;
+              if (scene.provider === 'image-kenburns' && settings.geminiApiKey?.trim()) {
+                try {
+                  await generateImageWithGemini(prompt, body.project.aspectRatio, imageOut, settings);
+                  imgReady = true;
+                } catch {
+                  // fallback
+                }
+              }
+              if (!imgReady && scene.provider === 'image-kenburns' && settings.falApiKey?.trim()) {
+                try {
+                  await generateImageWithFal(
+                    prompt,
+                    body.project.aspectRatio,
+                    lockedCharacters[0]?.seed,
+                    imageOut,
+                    settings
+                  );
+                  imgReady = true;
+                } catch {
+                  // fallback
+                }
+              }
+              if (!imgReady) {
+                await generateImageWithPollinations(
                   prompt,
                   body.project.aspectRatio,
                   lockedCharacters[0]?.seed,
-                  imageOut,
-                  settings
+                  imageOut
                 );
-              } else {
-                throw new Error('Add a Gemini or Fal.ai API key in Settings, or click "Demo Clips (Free)".');
               }
               await renderImageToMotionClip(
                 imageOut,

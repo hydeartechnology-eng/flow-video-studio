@@ -12,6 +12,120 @@ import { buildCharacterDNA, VISUAL_STYLE_PRESETS } from '../../src/lib/promptCom
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+  inlineData?: { data?: string; mimeType?: string };
+  inline_data?: { data?: string; mime_type?: string };
+}
+
+/**
+ * Safely extracts JSON from Gemini 3.5/3.6 responses even when `thought: true` reasoning parts
+ * or markdown code fences are included before the JSON object.
+ */
+export function extractJsonFromGeminiParts(parts: GeminiPart[] | undefined): string {
+  if (!Array.isArray(parts) || parts.length === 0) {
+    throw new Error('Gemini returned an empty response.');
+  }
+  const nonThoughtText = parts
+    .filter((p) => !p.thought && typeof p.text === 'string' && p.text.trim().length > 0)
+    .map((p) => p.text!.trim())
+    .join('\n');
+
+  const raw = nonThoughtText || parts.find((p) => typeof p.text === 'string')?.text || '';
+  if (!raw.trim()) {
+    throw new Error('Gemini returned no text output.');
+  }
+
+  const unfenced = raw
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  if (unfenced.startsWith('{') && unfenced.endsWith('}')) {
+    return unfenced;
+  }
+  const firstBrace = unfenced.indexOf('{');
+  const lastBrace = unfenced.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return unfenced.slice(firstBrace, lastBrace + 1);
+  }
+  return unfenced;
+}
+
+/**
+ * Free AI Image Generator (Pollinations) — zero API key or billing required.
+ * Supports seed locking for Character Consistency and validates JPEG/PNG magic bytes.
+ */
+export async function generateImageWithPollinations(
+  prompt: string,
+  aspectRatio: AspectRatio,
+  seed: number | undefined,
+  outputPath: string,
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<string> {
+  const dims =
+    aspectRatio === '9:16'
+      ? { width: 768, height: 1344 }
+      : aspectRatio === '1:1'
+        ? { width: 1024, height: 1024 }
+        : { width: 1344, height: 768 };
+
+  // Keep URL well within safe length limits while preserving character DNA & scene action
+  const compactPrompt = prompt.replace(/\s+/g, ' ').trim().slice(0, 850);
+  const seedNum = seed && Number.isFinite(seed) ? Math.abs(Math.floor(seed)) : 482913;
+  const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(compactPrompt)}?width=${dims.width}&height=${dims.height}&seed=${seedNum}&nologo=true`;
+
+  let lastErr: Error | null = null;
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 50000);
+      const res = await fetch(url, { signal: controller.signal });
+      clearTimeout(timeout);
+
+      if (res.status === 402 || res.status === 429) {
+        const bodyText = await res.text().catch(() => '');
+        const match = bodyText.match(/Retry after\s+(\d+)s/i);
+        const headerRetry = parseInt(res.headers.get('retry-after') || '', 10);
+        const waitSec = match
+          ? Math.min(60, Math.max(5, parseInt(match[1], 10) + 2))
+          : Number.isFinite(headerRetry) && headerRetry > 0
+            ? Math.min(60, headerRetry + 2)
+            : 47;
+
+        if (attempt < 4) {
+          onProgress?.(18, `Free AI image cooldown: waiting ${waitSec}s before next scene...`);
+          await new Promise((r) => setTimeout(r, waitSec * 1000));
+          continue;
+        }
+        throw new Error(`Free AI image rate limit (${res.status}). Wait a moment and retry, or add a paid API key in Settings.`);
+      }
+
+      if (!res.ok) {
+        throw new Error(`Free AI Image endpoint HTTP ${res.status}`);
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      const isJpeg = buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8;
+      const isPng = buf.length > 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+      const isWebp = buf.length > 12 && buf.subarray(0, 4).toString('ascii') === 'RIFF';
+
+      if (!isJpeg && !isPng && !isWebp) {
+        throw new Error('Free AI Image endpoint did not return valid image bytes.');
+      }
+
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, buf);
+      return outputPath;
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+      if (attempt < 4) await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+
+  throw lastErr || new Error('Free AI Image generation failed.');
+}
+
 /**
  * Generates a complete Story, Character Consistency Bible, and Scene-by-Scene Breakdown via Gemini API.
  * If no Gemini API key is configured, creates a high-craft starter demo story so the user can test
@@ -67,7 +181,7 @@ Rules:
 - Visual prompts, character descriptions, camera movements, and lighting MUST be in rich, clear English tailored for ${styleInfo.label} (${req.aspectRatio} aspect ratio).`;
 
   let data: {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
   } | null = null;
   let lastError = '';
 
@@ -96,7 +210,7 @@ Rules:
 
     if (response.ok) {
       data = (await response.json()) as {
-        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+        candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
       };
       break;
     }
@@ -112,12 +226,7 @@ Rules:
     throw new Error(lastError || 'Gemini Story API failed on all candidate models.');
   }
 
-  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!rawText) {
-    throw new Error('Gemini returned an empty story response.');
-  }
-
-  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+  const cleaned = extractJsonFromGeminiParts(data.candidates?.[0]?.content?.parts);
   const parsed = JSON.parse(cleaned);
 
   const idMap = new Map<string, string>();
@@ -159,7 +268,7 @@ Rules:
       cameraMovement: String(s.cameraMovement || 'Slow cinematic dolly-in'),
       lightingMood: String(s.lightingMood || 'Cinematic golden hour lighting'),
       characterIds: mappedCharIds,
-      provider: 'veo' as const,
+      provider: 'free-ai-motion' as const,
     };
   });
 
@@ -184,13 +293,12 @@ export async function generateImageWithGemini(
   settings: AppSettings
 ): Promise<string> {
   if (!settings.geminiApiKey?.trim()) {
-    throw new Error('Gemini API key is not configured. Open Settings to add your key.');
+    throw new Error('Gemini API key is not configured.');
   }
 
   const apiKey = settings.geminiApiKey.trim();
   const requested = settings.imagenModel?.trim() || 'gemini-nano-banana-3';
 
-  // Legacy Imagen predict endpoint if user explicitly configured an imagen-* model
   if (requested.startsWith('imagen-')) {
     const url = `${GEMINI_BASE}/models/${encodeURIComponent(requested)}:predict?key=${encodeURIComponent(apiKey)}`;
     const response = await fetch(url, {
@@ -218,7 +326,6 @@ export async function generateImageWithGemini(
     }
   }
 
-  // Modern Gemini Nano Banana native image generation via generateContent
   const candidates = Array.from(
     new Set([
       requested.startsWith('imagen-') ? 'gemini-nano-banana-3' : requested,
@@ -250,20 +357,13 @@ export async function generateImageWithGemini(
 
     if (!response.ok) {
       const errText = await response.text();
-      lastErr = `Gemini Image API error (${response.status} on ${model}): ${errText.slice(0, 320)}`;
-      if (response.status === 404) continue;
+      lastErr = `Gemini Image API error (${response.status} on ${model}): ${errText.slice(0, 260)}`;
+      if (response.status === 404 || response.status === 429 || response.status === 403) continue;
       throw new Error(lastErr);
     }
 
     const data = (await response.json()) as {
-      candidates?: Array<{
-        content?: {
-          parts?: Array<{
-            inlineData?: { data?: string; mimeType?: string };
-            inline_data?: { data?: string; mime_type?: string };
-          }>;
-        };
-      }>;
+      candidates?: Array<{ content?: { parts?: GeminiPart[] } }>;
     };
 
     const parts = data.candidates?.[0]?.content?.parts || [];
@@ -278,7 +378,7 @@ export async function generateImageWithGemini(
     lastErr = `Model ${model} returned no image bytes.`;
   }
 
-  throw new Error(lastErr || 'Gemini image generation failed.');
+  throw new Error(lastErr || 'Gemini image generation failed (requires Paid Tier billing).');
 }
 
 function extractVideoFromInteraction(payload: Record<string, unknown>): {
@@ -337,7 +437,7 @@ export async function generateVideoWithVeo(
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<string> {
   if (!settings.geminiApiKey?.trim()) {
-    throw new Error('Gemini API key is missing. Add your Gemini API key in Settings.');
+    throw new Error('Gemini API key is missing. Add your Gemini API key in Settings, or switch Engine to "Free AI Image + Motion (0 Cost)".');
   }
 
   const apiKey = settings.geminiApiKey.trim();
@@ -346,10 +446,13 @@ export async function generateVideoWithVeo(
   // Path A: Modern Gemini Omni Flash via Interactions API (default in 2026)
   if (model.startsWith('gemini-omni')) {
     onProgress?.(12, `Submitting scene to ${model}...`);
+    const omniDuration = Math.min(15, Math.max(3, Math.round(durationSec)));
+    const omniAspect = aspectRatio === '9:16' ? '9:16' : '16:9';
+
     const inputParts: Array<Record<string, unknown>> = [
       {
         type: 'text',
-        text: `${prompt}\nAspect ratio: ${aspectRatio}. Duration: ${Math.min(15, Math.max(3, Math.round(durationSec)))} seconds.`,
+        text: prompt,
       },
     ];
 
@@ -370,11 +473,21 @@ export async function generateVideoWithVeo(
       body: JSON.stringify({
         model,
         input: inputParts,
+        response_format: {
+          type: 'video',
+          aspect_ratio: omniAspect,
+          duration: omniDuration,
+        },
       }),
     });
 
     if (!res.ok) {
       const errText = await res.text();
+      if (res.status === 403 || res.status === 429) {
+        throw new Error(
+          `Gemini Omni requires a Paid Tier Gemini API key (${res.status}). Tip: Switch Engine to "Free AI Image + Motion (0 Cost)" to generate scenes free without billing!`
+        );
+      }
       throw new Error(`Gemini Omni API error (${res.status}): ${errText.slice(0, 340)}`);
     }
 
@@ -653,7 +766,7 @@ function buildSmartDemoStory(req: GenerateStoryRequest): GenerateStoryResult {
       cameraMovement: tpl.camera,
       lightingMood: tpl.lighting,
       characterIds: tpl.chars,
-      provider: 'veo' as const,
+      provider: 'free-ai-motion' as const,
     };
   });
 

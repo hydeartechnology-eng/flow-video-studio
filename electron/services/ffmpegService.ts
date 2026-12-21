@@ -135,16 +135,16 @@ export async function renderImageToMotionClip(
   zoomDirection: 'in' | 'out' = 'in'
 ): Promise<string> {
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  const { width, height } = getDimensions(aspectRatio, '1080p');
-  const totalFrames = Math.max(30, Math.round(durationSec * fps));
+  const { width, height } = getDimensions(aspectRatio, '720p');
+  const totalFrames = Math.max(24, Math.round(durationSec * fps));
   const zoomExpr =
     zoomDirection === 'in'
       ? `min(zoom+0.0008,1.14)`
       : `if(lte(zoom,1.0),1.14,max(1.0,zoom-0.0008))`;
 
   const vf = [
-    `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=increase`,
-    `crop=${width * 2}:${height * 2}`,
+    `scale=${Math.round(width * 1.25)}:${Math.round(height * 1.25)}:force_original_aspect_ratio=increase`,
+    `crop=${Math.round(width * 1.25)}:${Math.round(height * 1.25)}`,
     `zoompan=z='${zoomExpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${totalFrames}:s=${width}x${height}:fps=${fps}`,
     'format=yuv420p',
   ].join(',');
@@ -162,9 +162,9 @@ export async function renderImageToMotionClip(
     '-c:v',
     'libx264',
     '-preset',
-    'fast',
+    'veryfast',
     '-crf',
-    '20',
+    '21',
     '-pix_fmt',
     'yuv420p',
     outputPath,

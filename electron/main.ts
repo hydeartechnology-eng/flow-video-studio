@@ -26,6 +26,7 @@ import {
 } from './services/storage';
 import {
   generateImageWithGemini,
+  generateImageWithPollinations,
   generateStoryWithGemini,
   generateVideoWithVeo,
   testGeminiConnection,
@@ -145,15 +146,27 @@ function registerIpcHandlers() {
       const outPath = path.join(projDir, 'characters', `${args.character.id}.png`);
       const prompt = compileCharacterReferencePrompt(args.character, args.style, args.styleBible);
 
+      let generated = false;
       if (settings.geminiApiKey?.trim()) {
-        await generateImageWithGemini(prompt, '1:1', outPath, settings);
-      } else if (settings.falApiKey?.trim()) {
-        await generateImageWithFal(prompt, '1:1', args.character.seed, outPath, settings);
-      } else {
-        throw new Error(
-          'Add a Gemini API Key or Fal.ai API Key in Settings to generate AI character portraits, or upload a local reference image.'
-        );
+        try {
+          await generateImageWithGemini(prompt, '1:1', outPath, settings);
+          generated = true;
+        } catch (err) {
+          console.warn('[Portrait] Gemini image unavailable (likely Free Tier), falling back:', err);
+        }
       }
+      if (!generated && settings.falApiKey?.trim()) {
+        try {
+          await generateImageWithFal(prompt, '1:1', args.character.seed, outPath, settings);
+          generated = true;
+        } catch (err) {
+          console.warn('[Portrait] Fal Flux unavailable, falling back to Free AI Image:', err);
+        }
+      }
+      if (!generated) {
+        await generateImageWithPollinations(prompt, '1:1', args.character.seed, outPath);
+      }
+
       return {
         referenceImagePath: outPath,
         referenceImageUrl: toMediaUrl(outPath, 'electron'),
@@ -218,22 +231,42 @@ function registerIpcHandlers() {
         return { videoPath: videoOut, videoUrl: toMediaUrl(videoOut, 'electron') };
       }
 
-      if (scene.provider === 'image-kenburns') {
-        sendSceneProgress(20, 'Generating consistent keyframe image...');
-        if (settings.geminiApiKey?.trim()) {
-          await generateImageWithGemini(prompt, args.project.aspectRatio, imageOut, settings);
-        } else if (settings.falApiKey?.trim()) {
-          await generateImageWithFal(
+      if (scene.provider === 'free-ai-motion' || scene.provider === 'image-kenburns') {
+        sendSceneProgress(20, 'Generating consistent AI scene visual...');
+        let imgReady = false;
+        if (scene.provider === 'image-kenburns' && settings.geminiApiKey?.trim()) {
+          try {
+            await generateImageWithGemini(prompt, args.project.aspectRatio, imageOut, settings);
+            imgReady = true;
+          } catch (err) {
+            console.warn('[SceneImage] Gemini image unavailable, falling back:', err);
+          }
+        }
+        if (!imgReady && scene.provider === 'image-kenburns' && settings.falApiKey?.trim()) {
+          try {
+            await generateImageWithFal(
+              prompt,
+              args.project.aspectRatio,
+              lockedCharacters[0]?.seed,
+              imageOut,
+              settings
+            );
+            imgReady = true;
+          } catch (err) {
+            console.warn('[SceneImage] Fal image unavailable, falling back:', err);
+          }
+        }
+        if (!imgReady) {
+          await generateImageWithPollinations(
             prompt,
             args.project.aspectRatio,
             lockedCharacters[0]?.seed,
             imageOut,
-            settings
+            sendSceneProgress
           );
-        } else {
-          throw new Error('Add a Gemini or Fal.ai API key in Settings, or use Import Clip / Demo Render.');
         }
-        sendSceneProgress(70, 'Applying Ken Burns camera motion...');
+
+        sendSceneProgress(70, 'Animating scene with Ken Burns cinema motion...');
         await renderImageToMotionClip(
           imageOut,
           videoOut,

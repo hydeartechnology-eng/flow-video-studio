@@ -1,0 +1,24 @@
+appId: com.flowvideostudio.desktop
+productName: Flow Video Studio
+copyright: Copyright © 2026 Flow Video Studio
+directories:
+  output: release
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+asarUnpack:
+  - node_modules/ffmpeg-static/**/*
+  - node_modules/ffprobe-static/**/*
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Flow_Video_Studio_Setup_v${version}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Flow Video Studio

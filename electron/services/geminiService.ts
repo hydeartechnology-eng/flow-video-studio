@@ -1,0 +1,480 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { v4 as uuidv4 } from 'uuid';
+import type {
+  AppSettings,
+  AspectRatio,
+  CharacterProfile,
+  GenerateStoryRequest,
+  GenerateStoryResult,
+} from '../../src/shared/types';
+import { buildCharacterDNA, VISUAL_STYLE_PRESETS } from '../../src/lib/promptCompiler';
+
+const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta';
+
+/**
+ * Generates a complete Story, Character Consistency Bible, and Scene-by-Scene Breakdown via Gemini API.
+ * If no Gemini API key is configured, creates a high-craft starter demo story so the user can test
+ * the entire workflow immediately and swap in real API keys anytime.
+ */
+export async function generateStoryWithGemini(
+  req: GenerateStoryRequest,
+  settings: AppSettings
+): Promise<GenerateStoryResult> {
+  if (!settings.geminiApiKey?.trim()) {
+    return buildSmartDemoStory(req);
+  }
+
+  const styleInfo = VISUAL_STYLE_PRESETS[req.style] || VISUAL_STYLE_PRESETS['cinematic-realism'];
+  const model = settings.geminiModel || 'gemini-2.5-flash';
+
+  const systemPrompt = `You are a veteran Film Director & AI Video Showrunner.
+Return ONLY valid JSON matching this exact schema:
+{
+  "name": "Short compelling project title",
+  "logline": "1-2 sentence cinematic premise",
+  "styleBible": "2-sentence global color palette, lighting, lens, and texture consistency guide",
+  "characters": [
+    {
+      "tempId": "char_1",
+      "name": "Character Name",
+      "role": "Protagonist / Mentor / Antagonist",
+      "ageAppearance": "e.g., 24-year-old Indian man, lean athletic build",
+      "faceAndHair": "exact face shape, skin tone, eye color, beard/hairstyle",
+      "outfitAndColors": "exact clothing items and colors kept identical in every scene",
+      "distinctiveTraits": "e.g., silver wristwatch, small scar above left eyebrow, woven red wrist thread"
+    }
+  ],
+  "scenes": [
+    {
+      "title": "Short scene title",
+      "durationSec": ${req.sceneDuration},
+      "narration": "Spoken voiceover line in ${req.language} (natural, punchy, fits in ${req.sceneDuration} seconds)",
+      "visualPrompt": "Vivid English visual description of the exact action, environment, framing, and character emotion",
+      "cameraMovement": "e.g., Slow cinematic dolly-in, Drone pull-back, Handheld tracking shot",
+      "lightingMood": "e.g., Golden hour amber rim light, Moody monsoon blue twilight",
+      "characterTempIds": ["char_1"]
+    }
+  ]
+}
+Rules:
+- Create 2 to 3 memorable, visually distinct recurring characters with concrete wardrobe and facial details so image/video models maintain strict visual consistency.
+- Create exactly ${req.sceneCount} sequential scenes that tell a complete beginning-middle-climax-ending story.
+- Narration MUST be written in ${req.language}.
+- Visual prompts, character descriptions, camera movements, and lighting MUST be in rich, clear English tailored for ${styleInfo.label} (${req.aspectRatio} aspect ratio).`;
+
+  const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(settings.geminiApiKey.trim())}`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `${systemPrompt}\n\nUSER STORY TOPIC: ${req.topic}`,
+            },
+          ],
+        },
+      ],
+      generationConfig: {
+        temperature: 0.85,
+        responseMimeType: 'application/json',
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Gemini Story API error (${response.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await response.json()) as {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  };
+
+  const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error('Gemini returned an empty story response.');
+  }
+
+  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+  const parsed = JSON.parse(cleaned);
+
+  const idMap = new Map<string, string>();
+  const characters: Omit<CharacterProfile, 'status'>[] = (parsed.characters || []).map(
+    (c: Record<string, string>, idx: number) => {
+      const realId = `char_${uuidv4().slice(0, 8)}`;
+      idMap.set(c.tempId || `char_${idx + 1}`, realId);
+      const base = {
+        name: c.name || `Character ${idx + 1}`,
+        ageAppearance: c.ageAppearance || 'Young adult',
+        faceAndHair: c.faceAndHair || 'Expressive eyes, dark styled hair',
+        outfitAndColors: c.outfitAndColors || 'Signature dark jacket and crisp tee',
+        distinctiveTraits: c.distinctiveTraits || 'Subtle signature accessory',
+      };
+      return {
+        id: realId,
+        role: c.role || 'Lead',
+        ...base,
+        lockedPromptDNA: buildCharacterDNA(base),
+        consistencyLocked: true,
+        seed: 100000 + Math.floor(Math.random() * 899999),
+      };
+    }
+  );
+
+  const scenes = (parsed.scenes || []).map((s: Record<string, unknown>, idx: number) => {
+    const charTempIds = Array.isArray(s.characterTempIds) ? (s.characterTempIds as string[]) : [];
+    const mappedCharIds = charTempIds
+      .map((tid) => idMap.get(tid))
+      .filter((x): x is string => Boolean(x));
+
+    return {
+      id: `scene_${uuidv4().slice(0, 8)}`,
+      index: idx,
+      title: String(s.title || `Scene ${idx + 1}`),
+      durationSec: Number(s.durationSec) || req.sceneDuration,
+      narration: String(s.narration || ''),
+      visualPrompt: String(s.visualPrompt || ''),
+      cameraMovement: String(s.cameraMovement || 'Slow cinematic dolly-in'),
+      lightingMood: String(s.lightingMood || 'Cinematic golden hour lighting'),
+      characterIds: mappedCharIds,
+      provider: 'veo' as const,
+    };
+  });
+
+  return {
+    name: parsed.name || req.topic.slice(0, 42) || 'AI Story Project',
+    logline: parsed.logline || '',
+    styleBible: parsed.styleBible || styleInfo.promptDirective,
+    characters,
+    scenes,
+    usedMock: false,
+  };
+}
+
+/**
+ * Generates an image (Character Reference Portrait or Scene Keyframe) using Gemini Imagen 3 API.
+ */
+export async function generateImageWithGemini(
+  prompt: string,
+  aspectRatio: AspectRatio,
+  outputPath: string,
+  settings: AppSettings
+): Promise<string> {
+  if (!settings.geminiApiKey?.trim()) {
+    throw new Error('Gemini API key is not configured. Open Settings to add your key.');
+  }
+
+  const model = settings.imagenModel || 'imagen-3.0-generate-002';
+  const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:predict?key=${encodeURIComponent(settings.geminiApiKey.trim())}`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instances: [{ prompt }],
+      parameters: {
+        sampleCount: 1,
+        aspectRatio,
+        personGeneration: 'allow_adult',
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Gemini Imagen API error (${response.status}): ${errText.slice(0, 300)}`);
+  }
+
+  const data = (await response.json()) as {
+    predictions?: Array<{ bytesBase64Encoded?: string; mimeType?: string }>;
+  };
+
+  const b64 = data.predictions?.[0]?.bytesBase64Encoded;
+  if (!b64) {
+    throw new Error('Imagen API returned no image bytes.');
+  }
+
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+  fs.writeFileSync(outputPath, Buffer.from(b64, 'base64'));
+  return outputPath;
+}
+
+/**
+ * Generates a video clip via Google Veo API (predictLongRunning), optionally conditioned on a
+ * Character Reference Image or Scene Keyframe, polls until ready, and downloads the MP4 locally.
+ */
+export async function generateVideoWithVeo(
+  prompt: string,
+  aspectRatio: AspectRatio,
+  durationSec: number,
+  outputPath: string,
+  settings: AppSettings,
+  referenceImagePath?: string,
+  onProgress?: (pct: number, statusText: string) => void
+): Promise<string> {
+  if (!settings.geminiApiKey?.trim()) {
+    throw new Error('Gemini API key is missing. Add your Gemini API key in Settings to use Veo.');
+  }
+
+  const apiKey = settings.geminiApiKey.trim();
+  const model = settings.veoModel || 'veo-3.0-generate-001';
+  const startUrl = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:predictLongRunning?key=${encodeURIComponent(apiKey)}`;
+
+  const instance: Record<string, unknown> = { prompt };
+
+  if (referenceImagePath && fs.existsSync(referenceImagePath)) {
+    const imgBuf = fs.readFileSync(referenceImagePath);
+    const ext = path.extname(referenceImagePath).toLowerCase();
+    const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+    instance.image = {
+      bytesBase64Encoded: imgBuf.toString('base64'),
+      mimeType,
+    };
+  }
+
+  onProgress?.(10, 'Submitting job to Veo...');
+
+  const startRes = await fetch(startUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      instances: [instance],
+      parameters: {
+        aspectRatio,
+        durationSeconds: Math.min(8, Math.max(5, Math.round(durationSec))),
+      },
+    }),
+  });
+
+  if (!startRes.ok) {
+    const errText = await startRes.text();
+    throw new Error(`Veo API error (${startRes.status}): ${errText.slice(0, 320)}`);
+  }
+
+  const op = (await startRes.json()) as { name?: string };
+  if (!op.name) {
+    throw new Error('Veo API did not return an operation name.');
+  }
+
+  // Poll long-running operation
+  const pollUrl = `${GEMINI_BASE}/${op.name}?key=${encodeURIComponent(apiKey)}`;
+  let attempt = 0;
+  const maxAttempts = 90; // up to ~7.5 min
+
+  while (attempt < maxAttempts) {
+    attempt++;
+    await new Promise((r) => setTimeout(r, 5000));
+    const pct = Math.min(85, 15 + Math.round((attempt / maxAttempts) * 70));
+    onProgress?.(pct, `Rendering on Veo (${attempt * 5}s)...`);
+
+    const pollRes = await fetch(pollUrl);
+    if (!pollRes.ok) {
+      throw new Error(`Veo polling failed (${pollRes.status})`);
+    }
+    const pollData = (await pollRes.json()) as {
+      done?: boolean;
+      error?: { message?: string };
+      response?: {
+        generateVideoResponse?: {
+          generatedSamples?: Array<{ video?: { uri?: string } }>;
+        };
+      };
+    };
+
+    if (pollData.error) {
+      throw new Error(`Veo generation failed: ${pollData.error.message || 'Unknown error'}`);
+    }
+
+    if (pollData.done) {
+      const videoUri =
+        pollData.response?.generateVideoResponse?.generatedSamples?.[0]?.video?.uri;
+      if (!videoUri) {
+        throw new Error('Veo finished but returned no video download URI.');
+      }
+
+      onProgress?.(90, 'Downloading generated clip...');
+      const dlUrl = videoUri.includes('?')
+        ? `${videoUri}&key=${encodeURIComponent(apiKey)}`
+        : `${videoUri}?key=${encodeURIComponent(apiKey)}`;
+
+      const videoRes = await fetch(dlUrl);
+      if (!videoRes.ok) {
+        throw new Error(`Failed to download Veo clip (${videoRes.status})`);
+      }
+
+      const buf = Buffer.from(await videoRes.arrayBuffer());
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, buf);
+      onProgress?.(100, 'Clip ready');
+      return outputPath;
+    }
+  }
+
+  throw new Error('Veo video generation timed out.');
+}
+
+export async function testGeminiConnection(settings: AppSettings): Promise<{ ok: boolean; message: string }> {
+  if (!settings.geminiApiKey?.trim()) {
+    return { ok: false, message: 'No Gemini API key entered.' };
+  }
+  try {
+    const url = `${GEMINI_BASE}/models?key=${encodeURIComponent(settings.geminiApiKey.trim())}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      return { ok: false, message: `HTTP ${res.status}: Invalid key or restricted access.` };
+    }
+    return { ok: true, message: 'Connected to Google Gemini & Veo API successfully.' };
+  } catch (err) {
+    return { ok: false, message: err instanceof Error ? err.message : 'Network error' };
+  }
+}
+
+/**
+ * Rich built-in Demo Story Builder so users can test Character Consistency, Edge TTS,
+ * Timeline Preview, and real FFmpeg MP4 Export immediately without needing an API key first.
+ */
+function buildSmartDemoStory(req: GenerateStoryRequest): GenerateStoryResult {
+  const topicClean = req.topic.trim() || 'Ek chhote gaon ka ladka jo apna AI startup khada karta hai';
+  const styleInfo = VISUAL_STYLE_PRESETS[req.style] || VISUAL_STYLE_PRESETS['cinematic-realism'];
+
+  const char1Id = `char_${uuidv4().slice(0, 8)}`;
+  const char2Id = `char_${uuidv4().slice(0, 8)}`;
+
+  const char1Base = {
+    name: 'Aarav',
+    ageAppearance: '23-year-old Indian young man, lean determined posture',
+    faceAndHair: 'warm brown skin, sharp expressive dark eyes, slightly tousled short black hair, light stubble',
+    outfitAndColors: 'navy cotton overshirt rolled at the sleeves over an off-white t-shirt, dark charcoal jeans',
+    distinctiveTraits: 'thin black woven wrist thread on right wrist, vintage silver digital watch on left wrist',
+  };
+
+  const char2Base = {
+    name: 'Meera',
+    ageAppearance: '25-year-old Indian woman, confident creative energy',
+    faceAndHair: 'warm medium skin tone, bright amber-brown eyes, shoulder-length wavy black hair tucked behind one ear',
+    outfitAndColors: 'mustard-ochre linen kurta with rolled cuffs and a dark olive canvas tote strap',
+    distinctiveTraits: 'thin gold round spectacles, small silver stud earrings',
+  };
+
+  const narrationsByLang: Record<'Hindi' | 'Hinglish' | 'English', string[]> = {
+    Hinglish: [
+      `Yeh kahani hai Aarav ki — ${topicClean.slice(0, 60)}. Har bada sapna ek chhoti si chingari se shuru hota hai.`,
+      'Raat ke do baje, jab poora sheher so raha tha, Aarav apni purani desk par naye ideas ko shape de raha tha.',
+      'Tabhi Meera ne uska prototype dekha — pehli baar kisi ne uske vision par poora bharosa kiya.',
+      'Raasta aasaan nahi tha. Kai baar failure aaya, lekin har galti ne unhe aur strong banaya.',
+      'Aur aakhirkaar woh din aaya jab unki mehnat ne sabki soch badal di — ek naye daur ki shuruat.',
+      'Aaj unki kahani hazaron naye creators ko himmat deti hai ki shuruat chhoti ho sakti hai, par udaan badi.',
+    ],
+    Hindi: [
+      'यह कहानी है आरव की, जिसने एक छोटे से विचार को बड़े सपने में बदल दिया।',
+      'रात के सन्नाटे में, जब पूरा शहर सो रहा था, आरव अपने कमरे की पीली रोशनी में मेहनत कर रहा था।',
+      'तभी मीरा ने उसका पहला मॉडल देखा और पहली बार किसी ने उसके सपने पर पूरा विश्वास किया।',
+      'रास्ता आसान नहीं था, कई बार हार मिली, लेकिन हर असफलता ने उन्हें और मजबूत बनाया।',
+      'और आखिरकार वह दिन आ गया जब उनकी मेहनत रंग लाई और दुनिया ने उनकी प्रतिभा को पहचाना।',
+      'आज उनकी कहानी हर नए सपने देखने वाले को आगे बढ़ने की प्रेरणा देती है।',
+    ],
+    English: [
+      `This is the story of Aarav — ${topicClean.slice(0, 60)}. Every extraordinary journey starts with a single quiet spark.`,
+      'At two in the morning while the city slept, Aarav sat beneath a warm desk lamp turning sketches into reality.',
+      'When Meera saw the early prototype, she recognized something rare — a spark worth betting everything on.',
+      'Setbacks came fast and heavy, testing their resolve through sleepless nights and relentless rain.',
+      'Then came the breakthrough — lights flaring to life as their creation finally worked without a flaw.',
+      'What began in a tiny room had become a beacon for dreamers everywhere.',
+    ],
+  };
+
+  const visualTemplates = [
+    {
+      title: 'The Quiet Spark',
+      visual: `Aarav standing on an open terracotta rooftop overlooking a misty twilight town, wind gently catching his shirt as warm streetlights flicker on below. Topic context: ${topicClean}.`,
+      camera: 'Slow sweeping crane push-in from wide skyline to medium close-up',
+      lighting: 'Twilight indigo sky contrasted with warm amber city glow',
+      chars: [char1Id],
+    },
+    {
+      title: 'Midnight Workshop',
+      visual: 'Aarav leaning forward over a cluttered wooden desk lit by a single warm brass lamp, sketching storyboards and code on a glowing laptop screen, rain streaking down the window behind him.',
+      camera: 'Smooth side-tracking dolly past foreground coffee mug into close-up of Aarav',
+      lighting: 'Warm tungsten desk lamp key light with cool rainy blue rim light',
+      chars: [char1Id],
+    },
+    {
+      title: 'The Turning Point',
+      visual: 'Meera standing beside Aarav at the workbench, pointing eagerly at the glowing monitor with a genuine smile as Aarav looks up with renewed determination.',
+      camera: 'Gentle over-the-shoulder arc shot capturing both faces clearly',
+      lighting: 'Soft morning sunlight pouring through dusty studio blinds',
+      chars: [char1Id, char2Id],
+    },
+    {
+      title: 'Storm & Resilience',
+      visual: 'Aarav and Meera walking swiftly through monsoon rain under flickering warm streetlamps, determined expressions, water reflections shimmering across the dark pavement.',
+      camera: 'Dynamic low-angle tracking shot moving backward ahead of them',
+      lighting: 'Moody high-contrast storm clouds with glowing amber neon reflections',
+      chars: [char1Id, char2Id],
+    },
+    {
+      title: 'The Breakthrough',
+      visual: 'Aarav pressing enter as a large cinema monitor illuminates the room with vibrant golden imagery; Meera cheers quietly beside him, eyes reflecting the screen glow.',
+      camera: 'Heroic slow-motion push-in with subtle lens flare',
+      lighting: 'Radiant golden screen illumination with crisp cinematic contrast',
+      chars: [char1Id, char2Id],
+    },
+    {
+      title: 'New Horizon',
+      visual: 'Aarav and Meera looking out over a sunrise-lit cityscape from a modern glass terrace, calm triumphant smiles as warm morning light bathes the frame.',
+      camera: 'Wide majestic pull-back reveal into golden sunrise horizon',
+      lighting: 'Golden hour warm volumetric sunrise rays',
+      chars: [char1Id, char2Id],
+    },
+  ];
+
+  const count = Math.max(2, Math.min(12, req.sceneCount || 5));
+  const lines = narrationsByLang[req.language] || narrationsByLang.Hinglish;
+
+  const scenes = Array.from({ length: count }, (_, idx) => {
+    const tpl = visualTemplates[idx % visualTemplates.length];
+    return {
+      id: `scene_${uuidv4().slice(0, 8)}`,
+      index: idx,
+      title: tpl.title,
+      durationSec: req.sceneDuration || 5,
+      narration: lines[idx % lines.length],
+      visualPrompt: tpl.visual,
+      cameraMovement: tpl.camera,
+      lightingMood: tpl.lighting,
+      characterIds: tpl.chars,
+      provider: 'veo' as const,
+    };
+  });
+
+  return {
+    name: topicClean.length > 38 ? `${topicClean.slice(0, 38)}...` : topicClean,
+    logline: `A cinematic ${count}-scene visual story centered on Aarav and Meera bringing "${topicClean}" to life with locked character continuity.`,
+    styleBible: `${styleInfo.promptDirective}. Consistent warm amber highlights, deep charcoal shadows, natural film grain, and strict wardrobe continuity across all shots.`,
+    characters: [
+      {
+        id: char1Id,
+        role: 'Protagonist',
+        ...char1Base,
+        lockedPromptDNA: buildCharacterDNA(char1Base),
+        consistencyLocked: true,
+        seed: 482913,
+      },
+      {
+        id: char2Id,
+        role: 'Creative Partner',
+        ...char2Base,
+        lockedPromptDNA: buildCharacterDNA(char2Base),
+        consistencyLocked: true,
+        seed: 731542,
+      },
+    ],
+    scenes,
+    usedMock: true,
+  };
+}

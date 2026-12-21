@@ -25,7 +25,7 @@ interface StageScenesProps {
 }
 
 const PROVIDERS: Array<{ id: VideoProvider; label: string }> = [
-  { id: 'veo', label: 'Google Veo 3 (API)' },
+  { id: 'veo', label: 'Google Gemini Omni 1.2 (API)' },
   { id: 'fal-kling', label: 'Fal.ai Kling 2.1 (API)' },
   { id: 'fal-wan', label: 'Fal.ai Wan Video (API)' },
   { id: 'image-kenburns', label: 'AI Image + Motion (Budget)' },

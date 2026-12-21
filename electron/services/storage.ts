@@ -35,15 +35,27 @@ export function getDefaultSettings(customDir?: string): AppSettings {
   fs.mkdirSync(exportsDir, { recursive: true });
   return {
     geminiApiKey: process.env.GEMINI_API_KEY || '',
-    geminiModel: 'gemini-2.5-flash',
-    veoModel: 'veo-3.0-generate-001',
-    imagenModel: 'imagen-3.0-generate-002',
+    geminiModel: 'gemini-3.5-flash-lite',
+    veoModel: 'gemini-omni-1.2-flash',
+    imagenModel: 'gemini-nano-banana-3',
     falApiKey: process.env.FAL_KEY || '',
     falVideoModel: 'fal-ai/kling-video/v2.1/standard/image-to-video',
     falImageModel: 'fal-ai/flux/schnell',
     defaultOutputDir: exportsDir,
   };
 }
+
+const RETIRED_MODEL_UPGRADES: Record<string, string> = {
+  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
+  'gemini-2.0-flash': 'gemini-3.5-flash-lite',
+  'gemini-1.5-flash': 'gemini-3.5-flash-lite',
+  'veo-3.0-generate-001': 'gemini-omni-1.2-flash',
+  'veo-3.1-generate-preview': 'gemini-omni-1.2-flash',
+  'veo-3.1-fast-generate-preview': 'gemini-omni-1.2-flash',
+  'veo-3.1-lite-generate-preview': 'gemini-omni-1.2-flash',
+  'imagen-3.0-generate-002': 'gemini-nano-banana-3',
+  'imagen-4.0-generate-001': 'gemini-nano-banana-3',
+};
 
 export function loadSettings(customDir?: string): AppSettings {
   const settingsPath = path.join(getBaseDataDir(customDir), 'settings.json');
@@ -53,8 +65,25 @@ export function loadSettings(customDir?: string): AppSettings {
     return defaults;
   }
   try {
-    const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf-8'));
-    return { ...defaults, ...raw };
+    const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as Partial<AppSettings>;
+    const merged: AppSettings = { ...defaults, ...raw };
+    let migrated = false;
+    if (RETIRED_MODEL_UPGRADES[merged.geminiModel]) {
+      merged.geminiModel = RETIRED_MODEL_UPGRADES[merged.geminiModel];
+      migrated = true;
+    }
+    if (RETIRED_MODEL_UPGRADES[merged.veoModel]) {
+      merged.veoModel = RETIRED_MODEL_UPGRADES[merged.veoModel];
+      migrated = true;
+    }
+    if (RETIRED_MODEL_UPGRADES[merged.imagenModel]) {
+      merged.imagenModel = RETIRED_MODEL_UPGRADES[merged.imagenModel];
+      migrated = true;
+    }
+    if (migrated) {
+      fs.writeFileSync(settingsPath, JSON.stringify(merged, null, 2), 'utf-8');
+    }
+    return merged;
   } catch {
     return defaults;
   }

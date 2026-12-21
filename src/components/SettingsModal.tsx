@@ -123,7 +123,7 @@ export function SettingsModal({ settings, health, onSave, onClose }: SettingsMod
                 />
               </div>
               <div className="field">
-                <label className="label" htmlFor="input-veo-model">Veo Video Model</label>
+                <label className="label" htmlFor="input-veo-model">Video Model (Omni / Veo)</label>
                 <input
                   id="input-veo-model"
                   className="input mono-input"
@@ -132,7 +132,7 @@ export function SettingsModal({ settings, health, onSave, onClose }: SettingsMod
                 />
               </div>
               <div className="field">
-                <label className="label" htmlFor="input-imagen-model">Imagen Model</label>
+                <label className="label" htmlFor="input-imagen-model">Image Model (Nano Banana)</label>
                 <input
                   id="input-imagen-model"
                   className="input mono-input"

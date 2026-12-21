@@ -3,7 +3,7 @@
   "productName": "Flow Video Studio",
   "author": "Flow Video Studio",
   "description": "End-to-End AI Story-to-Video Studio with Character Consistency, Free Edge TTS, and FFmpeg Export",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "main": "dist-electron/main.cjs",

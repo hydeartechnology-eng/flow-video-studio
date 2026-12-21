@@ -26,7 +26,10 @@ export async function generateStoryWithGemini(
   }
 
   const styleInfo = VISUAL_STYLE_PRESETS[req.style] || VISUAL_STYLE_PRESETS['cinematic-realism'];
-  const model = settings.geminiModel || 'gemini-2.5-flash';
+  const requestedModel = settings.geminiModel?.trim() || 'gemini-3.5-flash-lite';
+  const candidateModels = Array.from(
+    new Set([requestedModel, 'gemini-3.5-flash-lite', 'gemini-3.6-flash'])
+  );
 
   const systemPrompt = `You are a veteran Film Director & AI Video Showrunner.
 Return ONLY valid JSON matching this exact schema:
@@ -63,37 +66,51 @@ Rules:
 - Narration MUST be written in ${req.language}.
 - Visual prompts, character descriptions, camera movements, and lighting MUST be in rich, clear English tailored for ${styleInfo.label} (${req.aspectRatio} aspect ratio).`;
 
-  const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(settings.geminiApiKey.trim())}`;
+  let data: {
+    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+  } | null = null;
+  let lastError = '';
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      contents: [
-        {
-          role: 'user',
-          parts: [
-            {
-              text: `${systemPrompt}\n\nUSER STORY TOPIC: ${req.topic}`,
-            },
-          ],
+  for (const model of candidateModels) {
+    const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(settings.geminiApiKey.trim())}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `${systemPrompt}\n\nUSER STORY TOPIC: ${req.topic}`,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.85,
+          responseMimeType: 'application/json',
         },
-      ],
-      generationConfig: {
-        temperature: 0.85,
-        responseMimeType: 'application/json',
-      },
-    }),
-  });
+      }),
+    });
 
-  if (!response.ok) {
+    if (response.ok) {
+      data = (await response.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      break;
+    }
+
     const errText = await response.text();
-    throw new Error(`Gemini Story API error (${response.status}): ${errText.slice(0, 300)}`);
+    lastError = `Gemini Story API error (${response.status} on ${model}): ${errText.slice(0, 320)}`;
+    if (response.status !== 404) {
+      throw new Error(lastError);
+    }
   }
 
-  const data = (await response.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-  };
+  if (!data) {
+    throw new Error(lastError || 'Gemini Story API failed on all candidate models.');
+  }
 
   const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!rawText) {
@@ -157,7 +174,8 @@ Rules:
 }
 
 /**
- * Generates an image (Character Reference Portrait or Scene Keyframe) using Gemini Imagen 3 API.
+ * Generates an image (Character Reference Portrait or Scene Keyframe) using Gemini Nano Banana 3
+ * (`gemini-nano-banana-3` via generateContent) with automatic fallback support.
  */
 export async function generateImageWithGemini(
   prompt: string,
@@ -169,44 +187,145 @@ export async function generateImageWithGemini(
     throw new Error('Gemini API key is not configured. Open Settings to add your key.');
   }
 
-  const model = settings.imagenModel || 'imagen-3.0-generate-002';
-  const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:predict?key=${encodeURIComponent(settings.geminiApiKey.trim())}`;
+  const apiKey = settings.geminiApiKey.trim();
+  const requested = settings.imagenModel?.trim() || 'gemini-nano-banana-3';
 
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      instances: [{ prompt }],
-      parameters: {
-        sampleCount: 1,
-        aspectRatio,
-        personGeneration: 'allow_adult',
-      },
-    }),
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Gemini Imagen API error (${response.status}): ${errText.slice(0, 300)}`);
+  // Legacy Imagen predict endpoint if user explicitly configured an imagen-* model
+  if (requested.startsWith('imagen-')) {
+    const url = `${GEMINI_BASE}/models/${encodeURIComponent(requested)}:predict?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instances: [{ prompt }],
+        parameters: {
+          sampleCount: 1,
+          aspectRatio,
+          personGeneration: 'allow_adult',
+        },
+      }),
+    });
+    if (response.ok) {
+      const data = (await response.json()) as {
+        predictions?: Array<{ bytesBase64Encoded?: string }>;
+      };
+      const b64 = data.predictions?.[0]?.bytesBase64Encoded;
+      if (b64) {
+        fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+        fs.writeFileSync(outputPath, Buffer.from(b64, 'base64'));
+        return outputPath;
+      }
+    }
   }
 
-  const data = (await response.json()) as {
-    predictions?: Array<{ bytesBase64Encoded?: string; mimeType?: string }>;
+  // Modern Gemini Nano Banana native image generation via generateContent
+  const candidates = Array.from(
+    new Set([
+      requested.startsWith('imagen-') ? 'gemini-nano-banana-3' : requested,
+      'gemini-nano-banana-3',
+      'gemini-nano-banana-2.1',
+      'gemini-2.5-flash-image',
+    ])
+  );
+
+  let lastErr = '';
+  for (const model of candidates) {
+    const url = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: prompt }],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ['TEXT', 'IMAGE'],
+          imageConfig: { aspectRatio },
+        },
+      }),
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      lastErr = `Gemini Image API error (${response.status} on ${model}): ${errText.slice(0, 320)}`;
+      if (response.status === 404) continue;
+      throw new Error(lastErr);
+    }
+
+    const data = (await response.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            inlineData?: { data?: string; mimeType?: string };
+            inline_data?: { data?: string; mime_type?: string };
+          }>;
+        };
+      }>;
+    };
+
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const imgPart = parts.find((p) => p.inlineData?.data || p.inline_data?.data);
+    const b64 = imgPart?.inlineData?.data || imgPart?.inline_data?.data;
+
+    if (b64) {
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, Buffer.from(b64, 'base64'));
+      return outputPath;
+    }
+    lastErr = `Model ${model} returned no image bytes.`;
+  }
+
+  throw new Error(lastErr || 'Gemini image generation failed.');
+}
+
+function extractVideoFromInteraction(payload: Record<string, unknown>): {
+  base64?: string;
+  uri?: string;
+} {
+  const scanItems = (arr: unknown[]): { base64?: string; uri?: string } | null => {
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Record<string, unknown>;
+      if (
+        obj.type === 'video' ||
+        (typeof obj.mime_type === 'string' && obj.mime_type.startsWith('video/')) ||
+        (typeof obj.mimeType === 'string' && obj.mimeType.startsWith('video/'))
+      ) {
+        if (typeof obj.data === 'string' && obj.data.length > 100) return { base64: obj.data };
+        if (typeof obj.uri === 'string') return { uri: obj.uri };
+      }
+      if (Array.isArray(obj.content)) {
+        const nested = scanItems(obj.content);
+        if (nested) return nested;
+      }
+      if (Array.isArray(obj.parts)) {
+        const nested = scanItems(obj.parts);
+        if (nested) return nested;
+      }
+      const inline = (obj.inlineData || obj.inline_data) as Record<string, unknown> | undefined;
+      if (inline && typeof inline.data === 'string' && inline.data.length > 100) {
+        return { base64: inline.data };
+      }
+    }
+    return null;
   };
 
-  const b64 = data.predictions?.[0]?.bytesBase64Encoded;
-  if (!b64) {
-    throw new Error('Imagen API returned no image bytes.');
+  for (const key of ['outputs', 'steps', 'output']) {
+    const val = payload[key];
+    if (Array.isArray(val)) {
+      const hit = scanItems(val);
+      if (hit) return hit;
+    }
   }
-
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true });
-  fs.writeFileSync(outputPath, Buffer.from(b64, 'base64'));
-  return outputPath;
+  return {};
 }
 
 /**
- * Generates a video clip via Google Veo API (predictLongRunning), optionally conditioned on a
- * Character Reference Image or Scene Keyframe, polls until ready, and downloads the MP4 locally.
+ * Generates a video clip via Google Gemini Omni 1.2 Flash (Interactions API) or Veo (:predictLongRunning),
+ * conditioned on Character Reference Image when locked & available, and auto-downloads the MP4 locally.
  */
 export async function generateVideoWithVeo(
   prompt: string,
@@ -218,13 +337,100 @@ export async function generateVideoWithVeo(
   onProgress?: (pct: number, statusText: string) => void
 ): Promise<string> {
   if (!settings.geminiApiKey?.trim()) {
-    throw new Error('Gemini API key is missing. Add your Gemini API key in Settings to use Veo.');
+    throw new Error('Gemini API key is missing. Add your Gemini API key in Settings.');
   }
 
   const apiKey = settings.geminiApiKey.trim();
-  const model = settings.veoModel || 'veo-3.0-generate-001';
-  const startUrl = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:predictLongRunning?key=${encodeURIComponent(apiKey)}`;
+  const model = settings.veoModel?.trim() || 'gemini-omni-1.2-flash';
 
+  // Path A: Modern Gemini Omni Flash via Interactions API (default in 2026)
+  if (model.startsWith('gemini-omni')) {
+    onProgress?.(12, `Submitting scene to ${model}...`);
+    const inputParts: Array<Record<string, unknown>> = [
+      {
+        type: 'text',
+        text: `${prompt}\nAspect ratio: ${aspectRatio}. Duration: ${Math.min(15, Math.max(3, Math.round(durationSec)))} seconds.`,
+      },
+    ];
+
+    if (referenceImagePath && fs.existsSync(referenceImagePath)) {
+      const imgBuf = fs.readFileSync(referenceImagePath);
+      const ext = path.extname(referenceImagePath).toLowerCase();
+      const mimeType = ext === '.jpg' || ext === '.jpeg' ? 'image/jpeg' : 'image/png';
+      inputParts.push({
+        type: 'image',
+        data: imgBuf.toString('base64'),
+        mime_type: mimeType,
+      });
+    }
+
+    const res = await fetch(`${GEMINI_BASE}/interactions?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        input: inputParts,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Gemini Omni API error (${res.status}): ${errText.slice(0, 340)}`);
+    }
+
+    let interaction = (await res.json()) as Record<string, unknown>;
+    const interactionId = typeof interaction.id === 'string' ? interaction.id : undefined;
+
+    // Poll if interaction runs asynchronously
+    let attempt = 0;
+    while (
+      interactionId &&
+      (interaction.status === 'in_progress' || interaction.status === 'queued') &&
+      attempt < 80
+    ) {
+      attempt++;
+      await new Promise((r) => setTimeout(r, 4000));
+      const pct = Math.min(86, 18 + Math.round((attempt / 80) * 68));
+      onProgress?.(pct, `Rendering on ${model} (${attempt * 4}s)...`);
+      const pollRes = await fetch(
+        `${GEMINI_BASE}/interactions/${encodeURIComponent(interactionId)}?key=${encodeURIComponent(apiKey)}`
+      );
+      if (pollRes.ok) {
+        interaction = (await pollRes.json()) as Record<string, unknown>;
+      }
+    }
+
+    if (interaction.status === 'failed') {
+      throw new Error(`Gemini Omni generation failed: ${JSON.stringify(interaction.error || 'Unknown error').slice(0, 260)}`);
+    }
+
+    const extracted = extractVideoFromInteraction(interaction);
+    if (extracted.base64) {
+      onProgress?.(94, 'Saving generated MP4...');
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, Buffer.from(extracted.base64, 'base64'));
+      onProgress?.(100, 'Clip ready');
+      return outputPath;
+    }
+
+    if (extracted.uri) {
+      onProgress?.(92, 'Downloading generated MP4...');
+      const dlUrl = extracted.uri.includes('?')
+        ? `${extracted.uri}&key=${encodeURIComponent(apiKey)}`
+        : `${extracted.uri}?key=${encodeURIComponent(apiKey)}`;
+      const videoRes = await fetch(dlUrl);
+      if (!videoRes.ok) throw new Error(`Failed to download Omni clip (${videoRes.status})`);
+      fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+      fs.writeFileSync(outputPath, Buffer.from(await videoRes.arrayBuffer()));
+      onProgress?.(100, 'Clip ready');
+      return outputPath;
+    }
+
+    throw new Error('Gemini Omni completed but no video payload was returned. Check paid-tier billing on your Gemini API key.');
+  }
+
+  // Path B: Legacy / Enterprise Veo predictLongRunning endpoint
+  const startUrl = `${GEMINI_BASE}/models/${encodeURIComponent(model)}:predictLongRunning?key=${encodeURIComponent(apiKey)}`;
   const instance: Record<string, unknown> = { prompt };
 
   if (referenceImagePath && fs.existsSync(referenceImagePath)) {
@@ -261,10 +467,9 @@ export async function generateVideoWithVeo(
     throw new Error('Veo API did not return an operation name.');
   }
 
-  // Poll long-running operation
   const pollUrl = `${GEMINI_BASE}/${op.name}?key=${encodeURIComponent(apiKey)}`;
   let attempt = 0;
-  const maxAttempts = 90; // up to ~7.5 min
+  const maxAttempts = 90;
 
   while (attempt < maxAttempts) {
     attempt++;

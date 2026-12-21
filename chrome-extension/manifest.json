@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Flow Video Studio Connector",
+  "version": "2.0.0",
+  "description": "Connects Flow Video Studio Desktop App to your active Google Flow (flow.google.com) tab for autonomous Character Studio, Shot Generation, and HD MP4 Download.",
+  "permissions": [
+    "debugger",
+    "tabs",
+    "downloads",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://flow.google.com/*",
+    "http://127.0.0.1:4789/*",
+    "http://localhost:4789/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://flow.google.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Flow Video Studio Connector"
+  }
+}

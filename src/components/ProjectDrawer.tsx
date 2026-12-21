@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { FolderPlus, Trash2, X, Film } from 'lucide-react';
-import type { StoryProject } from '../shared/types';
+import type { FlowProject } from '../shared/types';
 
 interface ProjectDrawerProps {
-  projects: StoryProject[];
+  projects: FlowProject[];
   activeProjectId: string;
-  onSelect: (project: StoryProject) => void;
+  onSelect: (project: FlowProject) => void;
   onCreate: (name: string) => void;
   onDelete: (projectId: string) => void;
   onClose: () => void;
@@ -22,7 +22,7 @@ export function ProjectDrawer({
   const [newName, setNewName] = useState('');
 
   const handleCreate = () => {
-    const trimmed = newName.trim() || `Story Project ${projects.length + 1}`;
+    const trimmed = newName.trim() || `Story ${projects.length + 1}`;
     onCreate(trimmed);
     setNewName('');
     onClose();
@@ -33,7 +33,7 @@ export function ProjectDrawer({
       <aside className="drawer-panel" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <strong style={{ fontFamily: 'var(--font-display)', fontSize: 15 }}>
-            Studio Projects
+            Story Projects
           </strong>
           <button type="button" className="btn btn-ghost btn-xs" onClick={onClose}>
             <X size={16} />
@@ -45,7 +45,7 @@ export function ProjectDrawer({
             <input
               id="input-new-project-name"
               className="input"
-              placeholder="New story project title..."
+              placeholder="New story folder name..."
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleCreate()}
@@ -94,10 +94,10 @@ export function ProjectDrawer({
                   >
                     <span>
                       <Film size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-                      {p.scenes.length} scenes
+                      {p.shots.length} shots
                     </span>
-                    <span>{p.aspectRatio}</span>
                     <span>{p.characters.length} chars</span>
+                    <span>{p.aspectRatio}</span>
                   </div>
                 </div>
                 {projects.length > 1 && (

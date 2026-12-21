@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { v4 as uuidv4 } from 'uuid';
-import type { AppSettings, StoryProject } from '../../src/shared/types';
+import type { AppSettings, FlowCharacter, FlowProject } from '../../src/shared/types';
+import { FICTIONAL_MANDATE_DEFAULT } from '../../src/lib/storyboardParser';
 
 export function getBaseDataDir(customDir?: string): string {
   const base =
@@ -19,43 +20,45 @@ export function getProjectsRoot(customDir?: string): string {
   return dir;
 }
 
+export function getGlobalLibraryDir(customDir?: string): string {
+  const dir = path.join(getBaseDataDir(customDir), 'library', 'characters');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+export function getDefaultDownloadsRoot(customDir?: string): string {
+  const dir = path.join(getBaseDataDir(customDir), 'downloads');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
 export function getProjectDir(projectId: string, customDir?: string): string {
   const safeId = projectId.replace(/[^a-zA-Z0-9_-]/g, '');
   const dir = path.join(getProjectsRoot(customDir), safeId);
-  fs.mkdirSync(path.join(dir, 'characters'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'clips'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'audio'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'images'), { recursive: true });
   fs.mkdirSync(path.join(dir, 'exports'), { recursive: true });
   return dir;
 }
 
 export function getDefaultSettings(customDir?: string): AppSettings {
-  const exportsDir = path.join(getBaseDataDir(customDir), 'exports');
+  const base = getBaseDataDir(customDir);
+  const exportsDir = path.join(base, 'exports');
+  const downloadsDir = path.join(base, 'downloads');
   fs.mkdirSync(exportsDir, { recursive: true });
+  fs.mkdirSync(downloadsDir, { recursive: true });
   return {
+    bridgePort: 4789,
+    defaultDownloadDir: downloadsDir,
+    defaultOutputDir: exportsDir,
+    shotTimeoutSec: 300,
+    characterTimeoutSec: 240,
+    downloadQuality: '1080p',
     geminiApiKey: process.env.GEMINI_API_KEY || '',
     geminiModel: 'gemini-3.5-flash-lite',
-    veoModel: 'gemini-omni-1.2-flash',
-    imagenModel: 'gemini-nano-banana-3',
-    falApiKey: process.env.FAL_KEY || '',
-    falVideoModel: 'fal-ai/kling-video/v2.1/standard/image-to-video',
-    falImageModel: 'fal-ai/flux/schnell',
-    defaultOutputDir: exportsDir,
   };
 }
-
-const RETIRED_MODEL_UPGRADES: Record<string, string> = {
-  'gemini-2.5-flash': 'gemini-3.5-flash-lite',
-  'gemini-2.0-flash': 'gemini-3.5-flash-lite',
-  'gemini-1.5-flash': 'gemini-3.5-flash-lite',
-  'veo-3.0-generate-001': 'gemini-omni-1.2-flash',
-  'veo-3.1-generate-preview': 'gemini-omni-1.2-flash',
-  'veo-3.1-fast-generate-preview': 'gemini-omni-1.2-flash',
-  'veo-3.1-lite-generate-preview': 'gemini-omni-1.2-flash',
-  'imagen-3.0-generate-002': 'gemini-nano-banana-3',
-  'imagen-4.0-generate-001': 'gemini-nano-banana-3',
-};
 
 export function loadSettings(customDir?: string): AppSettings {
   const settingsPath = path.join(getBaseDataDir(customDir), 'settings.json');
@@ -67,21 +70,8 @@ export function loadSettings(customDir?: string): AppSettings {
   try {
     const raw = JSON.parse(fs.readFileSync(settingsPath, 'utf-8')) as Partial<AppSettings>;
     const merged: AppSettings = { ...defaults, ...raw };
-    let migrated = false;
-    if (RETIRED_MODEL_UPGRADES[merged.geminiModel]) {
-      merged.geminiModel = RETIRED_MODEL_UPGRADES[merged.geminiModel];
-      migrated = true;
-    }
-    if (RETIRED_MODEL_UPGRADES[merged.veoModel]) {
-      merged.veoModel = RETIRED_MODEL_UPGRADES[merged.veoModel];
-      migrated = true;
-    }
-    if (RETIRED_MODEL_UPGRADES[merged.imagenModel]) {
-      merged.imagenModel = RETIRED_MODEL_UPGRADES[merged.imagenModel];
-      migrated = true;
-    }
-    if (migrated) {
-      fs.writeFileSync(settingsPath, JSON.stringify(merged, null, 2), 'utf-8');
+    if (merged.geminiModel === 'gemini-2.5-flash') {
+      merged.geminiModel = 'gemini-3.5-flash-lite';
     }
     return merged;
   } catch {
@@ -89,74 +79,84 @@ export function loadSettings(customDir?: string): AppSettings {
   }
 }
 
-export function saveSettings(settings: Partial<AppSettings>, customDir?: string): AppSettings {
-  const current = loadSettings(customDir);
-  const merged: AppSettings = { ...current, ...settings };
+export function saveSettings(partial: Partial<AppSettings>, customDir?: string): AppSettings {
+  const merged = { ...loadSettings(customDir), ...partial };
   const settingsPath = path.join(getBaseDataDir(customDir), 'settings.json');
   fs.writeFileSync(settingsPath, JSON.stringify(merged, null, 2), 'utf-8');
   return merged;
 }
 
-export function createEmptyProject(name = 'Untitled Story'): StoryProject {
+export function createEmptyProject(name = 'New Story', customDir?: string): FlowProject {
   const now = new Date().toISOString();
-  const id = `proj_${uuidv4().slice(0, 8)}`;
+  const id = `story_${uuidv4().slice(0, 8)}`;
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'new_story';
+  const downloadFolder = path.join(getDefaultDownloadsRoot(customDir), slug);
+  fs.mkdirSync(downloadFolder, { recursive: true });
+
   return {
     id,
     name,
     createdAt: now,
     updatedAt: now,
-    topic: '',
-    language: 'Hinglish',
-    style: 'cinematic-realism',
-    aspectRatio: '9:16',
-    targetSceneCount: 5,
-    defaultSceneDuration: 5,
-    logline: '',
-    styleBible: '',
+    rawStoryInput: '',
+    step1RawText: '',
+    step2RawText: '',
+    fictionalMandatePrefix: FICTIONAL_MANDATE_DEFAULT,
+    aspectRatio: '16:9',
+    downloadFolder,
     characters: [],
-    scenes: [],
+    environments: [],
+    shots: [],
     audio: {
-      voiceId: 'hi-IN-MadhurNeural',
-      rate: '+0%',
-      pitch: '+0Hz',
-      bgmVolume: 0.18,
+      keepClipAudio: true,
+      bgmVolume: 0.25,
+      autoDucking: true,
       normalizeAudio: true,
     },
     subtitles: {
       enabled: true,
       burnIn: true,
-      preset: 'reels-bold',
-      fontSize: 44,
+      showSpeakerBadge: true,
+      preset: 'cinema-box',
+      fontSize: 40,
       position: 'bottom',
-      maxCharsPerLine: 28,
+      maxCharsPerLine: 42,
+    },
+    watermark: {
+      enabled: false,
+      type: 'text',
+      text: 'Flow Video Studio',
+      opacity: 0.65,
+      motion: 'bounce',
+      speed: 3,
+      position: 'bottom-right',
     },
     exportConfig: {
       resolution: '1080p',
       fps: 30,
+      aspectRatio: '16:9',
       transition: 'crossfade',
-      transitionDurationSec: 0.4,
-      watermarkEnabled: false,
-      watermarkType: 'text',
-      watermarkText: 'Flow Video Studio',
-      watermarkOpacity: 0.65,
-      watermarkPosition: 'bottom-right',
+      transitionDurationSec: 0.35,
       exportSrt: true,
-      outputFileName: 'final_story_export.mp4',
+      outputFileName: `${slug}_final.mp4`,
+      downloadQuality: '1080p',
     },
   };
 }
 
-export function listProjects(customDir?: string): StoryProject[] {
+export function listProjects(customDir?: string): FlowProject[] {
   const root = getProjectsRoot(customDir);
   const entries = fs.readdirSync(root, { withFileTypes: true });
-  const projects: StoryProject[] = [];
+  const projects: FlowProject[] = [];
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     const jsonPath = path.join(root, entry.name, 'project.json');
     if (fs.existsSync(jsonPath)) {
       try {
-        const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf-8')) as StoryProject;
-        projects.push(parsed);
+        const parsed = JSON.parse(fs.readFileSync(jsonPath, 'utf-8')) as Partial<FlowProject>;
+        // Skip incompatible legacy v1 project schemas cleanly
+        if (!Array.isArray(parsed.shots)) continue;
+        projects.push(parsed as FlowProject);
       } catch {
         // Ignore corrupted project file
       }
@@ -166,9 +166,12 @@ export function listProjects(customDir?: string): StoryProject[] {
   return projects;
 }
 
-export function saveProject(project: StoryProject, customDir?: string): StoryProject {
+export function saveProject(project: FlowProject, customDir?: string): FlowProject {
   const dir = getProjectDir(project.id, customDir);
-  const updated: StoryProject = {
+  if (project.downloadFolder) {
+    fs.mkdirSync(project.downloadFolder, { recursive: true });
+  }
+  const updated: FlowProject = {
     ...project,
     updatedAt: new Date().toISOString(),
   };
@@ -184,6 +187,60 @@ export function deleteProject(projectId: string, customDir?: string): boolean {
     return true;
   }
   return false;
+}
+
+/* ===== GLOBAL CHARACTER LIBRARY ===== */
+export function listLibraryCharacters(customDir?: string): FlowCharacter[] {
+  const libDir = getGlobalLibraryDir(customDir);
+  const files = fs.readdirSync(libDir).filter((f) => f.endsWith('.json'));
+  const chars: FlowCharacter[] = [];
+  for (const f of files) {
+    try {
+      const c = JSON.parse(fs.readFileSync(path.join(libDir, f), 'utf-8')) as FlowCharacter;
+      chars.push(c);
+    } catch {
+      // ignore
+    }
+  }
+  return chars.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function saveLibraryCharacter(char: FlowCharacter, customDir?: string): FlowCharacter {
+  const libDir = getGlobalLibraryDir(customDir);
+  const safeName = char.name.replace(/[^a-zA-Z0-9_-]/g, '_') || char.id;
+  const jsonPath = path.join(libDir, `${safeName}.json`);
+  fs.writeFileSync(jsonPath, JSON.stringify(char, null, 2), 'utf-8');
+  return char;
+}
+
+export function deleteLibraryCharacter(charNameOrId: string, customDir?: string): boolean {
+  const libDir = getGlobalLibraryDir(customDir);
+  const files = fs.readdirSync(libDir).filter((f) => f.endsWith('.json'));
+  for (const f of files) {
+    try {
+      const full = path.join(libDir, f);
+      const c = JSON.parse(fs.readFileSync(full, 'utf-8')) as FlowCharacter;
+      if (c.id === charNameOrId || c.name === charNameOrId) {
+        fs.unlinkSync(full);
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
+export function saveBase64Asset(
+  destPath: string,
+  base64OrDataUrl: string
+): string {
+  const clean = base64OrDataUrl.includes(',')
+    ? base64OrDataUrl.slice(base64OrDataUrl.indexOf(',') + 1)
+    : base64OrDataUrl;
+  fs.mkdirSync(path.dirname(destPath), { recursive: true });
+  fs.writeFileSync(destPath, Buffer.from(clean, 'base64'));
+  return destPath;
 }
 
 export function toMediaUrl(filePath: string | undefined, mode: 'electron' | 'http' = 'electron'): string | undefined {

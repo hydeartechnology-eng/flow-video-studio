@@ -1,63 +1,48 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type {
   AppSettings,
-  CharacterProfile,
-  GenerateStoryRequest,
+  BridgeStatus,
+  EngineLogEntry,
+  FlowCharacter,
+  FlowProject,
   RenderProgressEvent,
-  SceneItem,
-  StoryProject,
 } from '../src/shared/types';
-
-export interface SceneProgressEvent {
-  projectId: string;
-  sceneId: string;
-  progress: number;
-  statusText: string;
-}
 
 const api = {
   getHealth: () => ipcRenderer.invoke('studio:health'),
-  getVoices: () => ipcRenderer.invoke('studio:getVoices'),
+  getBridgeStatus: () => ipcRenderer.invoke('studio:getBridgeStatus'),
+  pauseEngine: (paused: boolean) => ipcRenderer.invoke('studio:pauseEngine', paused),
+  stopEngine: () => ipcRenderer.invoke('studio:stopEngine'),
+
   getSettings: () => ipcRenderer.invoke('studio:getSettings'),
   saveSettings: (partial: Partial<AppSettings>) => ipcRenderer.invoke('studio:saveSettings', partial),
-  testGemini: (settings: AppSettings) => ipcRenderer.invoke('studio:testGemini', settings),
-  testFal: (settings: AppSettings) => ipcRenderer.invoke('studio:testFal', settings),
 
   listProjects: () => ipcRenderer.invoke('studio:listProjects'),
   createProject: (name?: string) => ipcRenderer.invoke('studio:createProject', name),
-  saveProject: (project: StoryProject) => ipcRenderer.invoke('studio:saveProject', project),
+  saveProject: (project: FlowProject) => ipcRenderer.invoke('studio:saveProject', project),
   deleteProject: (projectId: string) => ipcRenderer.invoke('studio:deleteProject', projectId),
 
-  generateStory: (req: GenerateStoryRequest) => ipcRenderer.invoke('studio:generateStory', req),
-  generateCharacterPortrait: (args: {
-    projectId: string;
-    character: CharacterProfile;
-    style: StoryProject['style'];
-    styleBible: string;
-  }) => ipcRenderer.invoke('studio:generateCharacterPortrait', args),
+  listLibraryCharacters: () => ipcRenderer.invoke('studio:listLibraryCharacters'),
+  saveLibraryCharacter: (char: FlowCharacter) => ipcRenderer.invoke('studio:saveLibraryCharacter', char),
+  deleteLibraryCharacter: (idOrName: string) => ipcRenderer.invoke('studio:deleteLibraryCharacter', idOrName),
 
-  generateSceneClip: (args: { project: StoryProject; sceneId: string; demoMode?: boolean }) =>
-    ipcRenderer.invoke('studio:generateSceneClip', args),
+  createCharacterOnFlow: (char: FlowCharacter) => ipcRenderer.invoke('studio:createCharacterOnFlow', char),
+  uploadCharacterToFlow: (char: FlowCharacter) => ipcRenderer.invoke('studio:uploadCharacterToFlow', char),
 
-  generateVoiceover: (args: {
-    projectId: string;
-    scene: SceneItem;
-    voiceId: string;
-    rate: string;
-    pitch: string;
-  }) => ipcRenderer.invoke('studio:generateVoiceover', args),
+  generateShotOnFlow: (args: { project: FlowProject; shotId: string; demoMode?: boolean }) =>
+    ipcRenderer.invoke('studio:generateShotOnFlow', args),
+
+  scanFolderClips: (folderPath: string) => ipcRenderer.invoke('studio:scanFolderClips', folderPath),
+  exportVideo: (project: FlowProject) => ipcRenderer.invoke('studio:exportVideo', project),
 
   pickFile: (args: {
     kind: 'video' | 'image' | 'audio' | 'directory';
-    copyToProject?: {
-      projectId: string;
-      subfolder: 'characters' | 'clips' | 'images' | 'audio';
-      fileNamePrefix: string;
-    };
+    copyToProject?: { projectId: string; subfolder: 'clips' | 'images' | 'audio'; fileNamePrefix: string };
   }) => ipcRenderer.invoke('studio:pickFile', args),
 
-  exportVideo: (project: StoryProject) => ipcRenderer.invoke('studio:exportVideo', project),
-  revealPath: (targetPath: string) => ipcRenderer.invoke('studio:revealPath', targetPath),
+  openPath: (targetPath: string) => ipcRenderer.invoke('studio:openPath', targetPath),
+  openExtensionFolder: () => ipcRenderer.invoke('studio:openExtensionFolder'),
+  openExternal: (url: string) => ipcRenderer.invoke('studio:openExternal', url),
 
   onRenderProgress: (cb: (event: RenderProgressEvent) => void) => {
     const listener = (_evt: Electron.IpcRendererEvent, data: RenderProgressEvent) => cb(data);
@@ -65,10 +50,16 @@ const api = {
     return () => ipcRenderer.removeListener('studio:renderProgress', listener);
   },
 
-  onSceneProgress: (cb: (event: SceneProgressEvent) => void) => {
-    const listener = (_evt: Electron.IpcRendererEvent, data: SceneProgressEvent) => cb(data);
-    ipcRenderer.on('studio:sceneProgress', listener);
-    return () => ipcRenderer.removeListener('studio:sceneProgress', listener);
+  onEngineLog: (cb: (entry: EngineLogEntry) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, data: EngineLogEntry) => cb(data);
+    ipcRenderer.on('studio:engineLog', listener);
+    return () => ipcRenderer.removeListener('studio:engineLog', listener);
+  },
+
+  onBridgeStatus: (cb: (status: BridgeStatus) => void) => {
+    const listener = (_evt: Electron.IpcRendererEvent, data: BridgeStatus) => cb(data);
+    ipcRenderer.on('studio:bridgeStatus', listener);
+    return () => ipcRenderer.removeListener('studio:bridgeStatus', listener);
   },
 };
 

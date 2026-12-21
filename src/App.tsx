@@ -2,20 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import type {
   AppSettings,
+  BridgeStatus,
+  EngineLogEntry,
+  FlowCharacter,
+  FlowProject,
   RenderProgressEvent,
-  StoryProject,
-  StudioStage,
+  StudioTab,
   SystemHealth,
-  TtsVoiceOption,
 } from './shared/types';
 import { getStudioApi } from './lib/studioApi';
 import { TitleBar } from './components/TitleBar';
-import { StageStory } from './components/StageStory';
-import { StageCharacters } from './components/StageCharacters';
-import { StageScenes } from './components/StageScenes';
-import { StageAudio } from './components/StageAudio';
-import { StageExport } from './components/StageExport';
-import { SettingsModal } from './components/SettingsModal';
+import { TabStoryboard } from './components/TabStoryboard';
+import { TabCharacters } from './components/TabCharacters';
+import { TabLibrary } from './components/TabLibrary';
+import { TabVideoEngine } from './components/TabVideoEngine';
+import { TabFlowEditor } from './components/TabFlowEditor';
+import { TabAutomationHub } from './components/TabAutomationHub';
 import { ProjectDrawer } from './components/ProjectDrawer';
 
 interface ToastItem {
@@ -27,25 +29,26 @@ interface ToastItem {
 export default function App() {
   const api = getStudioApi();
 
-  const [projects, setProjects] = useState<StoryProject[]>([]);
-  const [activeProject, setActiveProject] = useState<StoryProject | null>(null);
-  const [activeStage, setActiveStage] = useState<StudioStage>('story');
+  const [projects, setProjects] = useState<FlowProject[]>([]);
+  const [activeProject, setActiveProject] = useState<FlowProject | null>(null);
+  const [activeTab, setActiveTab] = useState<StudioTab>('storyboard');
+  const [libraryChars, setLibraryChars] = useState<FlowCharacter[]>([]);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [health, setHealth] = useState<SystemHealth | null>(null);
-  const [voices, setVoices] = useState<TtsVoiceOption[]>([]);
+  const [bridgeStatus, setBridgeStatus] = useState<BridgeStatus | null>(null);
+  const [logs, setLogs] = useState<EngineLogEntry[]>([]);
 
-  const [showSettings, setShowSettings] = useState(false);
   const [showProjects, setShowProjects] = useState(false);
-
-  const [isGeneratingStory, setIsGeneratingStory] = useState(false);
+  const [isRunningChars, setIsRunningChars] = useState(false);
+  const [isRunningShots, setIsRunningShots] = useState(false);
+  const [isPaused, setIsPaused] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [renderProgress, setRenderProgress] = useState<RenderProgressEvent | null>(null);
-  const [renderLogs, setRenderLogs] = useState<string[]>([]);
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | undefined>(undefined);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const saveTimerRef = useRef<number | null>(null);
-  const projectRef = useRef<StoryProject | null>(null);
+  const projectRef = useRef<FlowProject | null>(null);
   useEffect(() => {
     projectRef.current = activeProject;
   }, [activeProject]);
@@ -58,199 +61,146 @@ export default function App() {
     }, 4500);
   }, []);
 
-  // Bootstrap studio state
+  const pushLocalLog = useCallback(
+    (scope: EngineLogEntry['scope'], level: EngineLogEntry['level'], message: string) => {
+      const d = new Date();
+      const time = [d.getHours(), d.getMinutes(), d.getSeconds()]
+        .map((n) => String(n).padStart(2, '0'))
+        .join(':');
+      setLogs((prev) => [
+        ...prev.slice(-150),
+        { id: `${Date.now()}_${Math.random()}`, time, scope, level, message },
+      ]);
+    },
+    []
+  );
+
+  // Bootstrap studio state + listeners
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [h, s, v, list] = await Promise.all([
+      const [h, s, b, list, lib] = await Promise.all([
         api.getHealth(),
         api.getSettings(),
-        api.getVoices(),
+        api.getBridgeStatus(),
         api.listProjects(),
+        api.listLibraryCharacters(),
       ]);
       if (!mounted) return;
       setHealth(h);
       setSettings(s);
-      setVoices(v);
+      setBridgeStatus(b);
+      setLibraryChars(lib);
 
       if (list.length > 0) {
         setProjects(list);
         setActiveProject(list[0]);
       } else {
-        const fresh = await api.createProject('My First Story');
+        const fresh = await api.createProject('New Story');
         if (!mounted) return;
         setProjects([fresh]);
         setActiveProject(fresh);
       }
     })();
 
-    const offRender = api.onRenderProgress((evt) => {
-      setRenderProgress(evt);
-      if (evt.logLine) {
-        setRenderLogs((prev) => [...prev.slice(-40), evt.logLine!]);
-      }
+    const offLog = api.onEngineLog((entry) => {
+      setLogs((prev) => [...prev.slice(-150), entry]);
     });
+    const offStatus = api.onBridgeStatus((st) => setBridgeStatus(st));
+    const offRender = api.onRenderProgress((evt) => setRenderProgress(evt));
 
-    const offScene = api.onSceneProgress((evt) => {
-      setActiveProject((prev) => {
-        if (!prev || prev.id !== evt.projectId) return prev;
-        return {
-          ...prev,
-          scenes: prev.scenes.map((s) =>
-            s.id === evt.sceneId
-              ? {
-                  ...s,
-                  progress: evt.progress,
-                  videoStatus: evt.progress >= 90 ? 'downloading' : 'generating',
-                }
-              : s
-          ),
-        };
-      });
-    });
+    const pollBridge = window.setInterval(() => {
+      api.getBridgeStatus().then((st) => st && setBridgeStatus(st)).catch(() => {});
+    }, 3000);
 
     return () => {
       mounted = false;
+      offLog();
+      offStatus();
       offRender();
-      offScene();
+      window.clearInterval(pollBridge);
     };
   }, [api]);
 
-  const persistProjectDebounced = useCallback(
-    (next: StoryProject) => {
-      setActiveProject(next);
-      setProjects((prev) => prev.map((p) => (p.id === next.id ? next : p)));
+  const commitProject = useCallback((next: FlowProject) => {
+    projectRef.current = next;
+    setActiveProject(next);
+    setProjects((prev) => prev.map((p) => (p.id === next.id ? next : p)));
+  }, []);
+
+  const persistDebounced = useCallback(
+    (next: FlowProject) => {
+      commitProject(next);
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
       saveTimerRef.current = window.setTimeout(() => {
         api.saveProject(next).catch(() => {});
-      }, 300);
+      }, 280);
     },
-    [api]
+    [api, commitProject]
   );
 
   const updateProject = useCallback(
-    (patch: Partial<StoryProject>) => {
+    (patch: Partial<FlowProject>) => {
       const cur = projectRef.current;
       if (!cur) return;
-      persistProjectDebounced({ ...cur, ...patch });
+      persistDebounced({ ...cur, ...patch });
     },
-    [persistProjectDebounced]
+    [persistDebounced]
   );
 
   const handleCreateProject = async (name: string) => {
     const created = await api.createProject(name);
+    projectRef.current = created;
     setProjects((prev) => [created, ...prev]);
     setActiveProject(created);
-    setActiveStage('story');
+    setActiveTab('storyboard');
     setExportedVideoUrl(undefined);
     setRenderProgress(null);
-    notify('ok', `Created project "${created.name}"`);
+    notify('ok', `Created story "${created.name}"`);
   };
 
   const handleDeleteProject = async (projectId: string) => {
     await api.deleteProject(projectId);
-    const remaining = projects.filter((p) => p.id !== projectId);
-    setProjects(remaining);
-    if (activeProject?.id === projectId && remaining[0]) {
-      setActiveProject(remaining[0]);
+    const rem = projects.filter((p) => p.id !== projectId);
+    setProjects(rem);
+    if (activeProject?.id === projectId && rem[0]) {
+      projectRef.current = rem[0];
+      setActiveProject(rem[0]);
     }
     notify('info', 'Project deleted.');
   };
 
-  // Stage 1: Generate Story + Locked Characters + Scenes
-  const handleGenerateStory = async () => {
-    const cur = projectRef.current;
-    if (!cur) return;
-    if (!cur.topic.trim()) {
-      notify('error', 'Pehle apna story idea ya topic likho!');
-      return;
-    }
-    setIsGeneratingStory(true);
-    try {
-      const res = await api.generateStory({
-        topic: cur.topic,
-        language: cur.language,
-        style: cur.style,
-        aspectRatio: cur.aspectRatio,
-        sceneCount: cur.targetSceneCount,
-        sceneDuration: cur.defaultSceneDuration,
-      });
-
-      const next: StoryProject = {
-        ...cur,
-        name: res.name || cur.name,
-        logline: res.logline,
-        styleBible: res.styleBible,
-        characters: res.characters.map((c) => ({ ...c, status: 'idle' })),
-        scenes: res.scenes.map((s) => ({
-          ...s,
-          videoStatus: 'idle',
-          audioStatus: 'idle',
-          progress: 0,
-        })),
-        exportConfig: {
-          ...cur.exportConfig,
-          outputFileName: `${(res.name || 'story').toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 32)}.mp4`,
-        },
-      };
-
-      const saved = await api.saveProject(next);
-      setActiveProject(saved);
-      setProjects((prev) => prev.map((p) => (p.id === saved.id ? saved : p)));
-      notify(
-        'ok',
-        res.usedMock
-          ? 'Demo Story & Locked Characters ready! (Add Gemini API key in Settings for live AI generation)'
-          : `Generated ${saved.scenes.length} scenes & ${saved.characters.length} locked characters!`
-      );
-    } catch (err) {
-      notify('error', err instanceof Error ? err.message : 'Story generation failed.');
-    } finally {
-      setIsGeneratingStory(false);
-    }
-  };
-
-  // Stage 2: Character Reference Portrait
-  const handleGeneratePortrait = async (charId: string) => {
+  // Tab 2: Character Studio Automation
+  const handleRunSingleCharacter = async (charId: string, manageBusy = true) => {
     const cur = projectRef.current;
     if (!cur) return;
     const char = cur.characters.find((c) => c.id === charId);
     if (!char) return;
 
+    if (manageBusy) setIsRunningChars(true);
     updateProject({
       characters: cur.characters.map((c) =>
-        c.id === charId ? { ...c, status: 'generating', error: undefined } : c
+        c.id === charId ? { ...c, status: 'creating', error: undefined } : c
       ),
     });
 
     try {
-      const res = await api.generateCharacterPortrait({
-        projectId: cur.id,
-        character: char,
-        style: cur.style,
-        styleBible: cur.styleBible,
-      });
+      const updatedChar = await api.createCharacterOnFlow(char);
       const latest = projectRef.current;
-      if (!latest) return;
-      const updated: StoryProject = {
-        ...latest,
-        characters: latest.characters.map((c) =>
-          c.id === charId
-            ? {
-                ...c,
-                referenceImagePath: res.referenceImagePath,
-                referenceImageUrl: res.referenceImageUrl,
-                status: 'ready',
-                error: undefined,
-              }
-            : c
-        ),
-      };
-      const saved = await api.saveProject(updated);
-      setActiveProject(saved);
-      notify('ok', `Reference sheet locked for ${char.name}`);
+      if (latest) {
+        const nextProj: FlowProject = {
+          ...latest,
+          characters: latest.characters.map((c) => (c.id === charId ? updatedChar : c)),
+        };
+        commitProject(nextProj);
+        const saved = await api.saveProject(nextProj).catch(() => nextProj);
+        commitProject(saved);
+      }
+      setLibraryChars(await api.listLibraryCharacters().catch(() => libraryChars));
+      notify('ok', `Character '${char.name}' synced & cached!`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Portrait generation failed';
+      const msg = err instanceof Error ? err.message : 'Character creation failed';
+      pushLocalLog('character', 'error', msg);
       const latest = projectRef.current;
       if (latest) {
         updateProject({
@@ -260,90 +210,106 @@ export default function App() {
         });
       }
       notify('error', msg);
+    } finally {
+      if (manageBusy) setIsRunningChars(false);
     }
   };
 
-  const handleUploadPortrait = async (charId: string) => {
+  const handleRunAllCharacters = async () => {
     const cur = projectRef.current;
     if (!cur) return;
-    const picked = await api.pickFile({
-      kind: 'image',
-      copyToProject: { projectId: cur.id, subfolder: 'characters', fileNamePrefix: charId },
-    });
-    if (!picked) return;
-    const updated: StoryProject = {
-      ...cur,
-      characters: cur.characters.map((c) =>
-        c.id === charId
-          ? {
-              ...c,
-              referenceImagePath: picked.filePath,
-              referenceImageUrl: picked.fileUrl,
-              status: 'ready',
-              error: undefined,
-            }
-          : c
-      ),
-    };
-    const saved = await api.saveProject(updated);
-    setActiveProject(saved);
-    notify('ok', 'Character reference image attached.');
-  };
-
-  const handleGenerateAllPortraits = async () => {
-    const cur = projectRef.current;
-    if (!cur) return;
-    for (const c of cur.characters) {
-      await handleGeneratePortrait(c.id);
+    setIsRunningChars(true);
+    try {
+      const ids = cur.characters.map((c) => c.id);
+      for (const id of ids) {
+        await handleRunSingleCharacter(id, false);
+      }
+    } finally {
+      setIsRunningChars(false);
     }
   };
 
-  // Stage 3: Scene Video Generation & Download
-  const handleGenerateClip = async (sceneId: string, demoMode = false) => {
+  const handleSaveToLibrary = async (char: FlowCharacter) => {
+    await api.saveLibraryCharacter(char);
+    setLibraryChars(await api.listLibraryCharacters());
+    notify('ok', `Saved '${char.name}' to Global Character Library.`);
+  };
+
+  const handleDeleteLibraryChar = async (idOrName: string) => {
+    await api.deleteLibraryCharacter(idOrName);
+    setLibraryChars(await api.listLibraryCharacters());
+    notify('info', 'Removed character from Global Library.');
+  };
+
+  const handleImportLibCharIntoStory = (char: FlowCharacter) => {
+    const cur = projectRef.current;
+    if (!cur) return;
+    if (cur.characters.some((c) => c.name.toLowerCase() === char.name.toLowerCase())) {
+      notify('info', `'${char.name}' is already in current story.`);
+      return;
+    }
+    updateProject({ characters: [...cur.characters, { ...char, id: `char_${Date.now()}` }] });
+    notify('ok', `Added '${char.name}' to current story.`);
+  };
+
+  const handleUploadCharToFlow = async (char: FlowCharacter) => {
+    try {
+      await api.uploadCharacterToFlow(char);
+      notify('ok', `Uploaded '${char.name}' to active Google Flow project.`);
+    } catch (err) {
+      notify('error', err instanceof Error ? err.message : 'Upload failed');
+    }
+  };
+
+  // Tab 4: Video Generation Engine
+  const handleRunSingleShot = async (shotId: string, demoMode = false) => {
     const cur = projectRef.current;
     if (!cur) return;
 
     updateProject({
-      scenes: cur.scenes.map((s) =>
-        s.id === sceneId ? { ...s, videoStatus: 'generating', progress: 8, error: undefined } : s
+      shots: cur.shots.map((s) =>
+        s.id === shotId ? { ...s, status: 'running', error: undefined } : s
       ),
     });
 
     try {
-      const res = await api.generateSceneClip({
+      const res = await api.generateShotOnFlow({
         project: projectRef.current || cur,
-        sceneId,
+        shotId,
         demoMode,
       });
       const latest = projectRef.current;
-      if (!latest) return;
-      const updated: StoryProject = {
-        ...latest,
-        scenes: latest.scenes.map((s) =>
-          s.id === sceneId
-            ? {
-                ...s,
-                videoPath: res.videoPath ?? s.videoPath,
-                videoUrl: res.videoUrl ?? s.videoUrl,
-                imagePath: res.imagePath ?? s.imagePath,
-                imageUrl: res.imageUrl ?? s.imageUrl,
-                videoStatus: 'ready',
-                progress: 100,
-                error: undefined,
-              }
-            : s
-        ),
-      };
-      const saved = await api.saveProject(updated);
-      setActiveProject(saved);
-      notify('ok', demoMode ? 'Demo clip synthesized!' : 'Clip generated and downloaded!');
+      if (latest) {
+        const nextProj: FlowProject = {
+          ...latest,
+          shots: latest.shots.map((s) =>
+            s.id === shotId
+              ? {
+                  ...s,
+                  status: 'ready',
+                  progress: 100,
+                  videoPath: res.videoPath,
+                  videoUrl: res.videoUrl,
+                  actualDurationSec: res.actualDurationSec,
+                  fileSizeBytes: res.fileSizeBytes,
+                  error: undefined,
+                }
+              : s
+          ),
+        };
+        commitProject(nextProj);
+        const saved = await api.saveProject(nextProj).catch(() => nextProj);
+        commitProject(saved);
+      }
+      pushLocalLog('video', 'ok', `Shot ${shotId} ready (${res.actualDurationSec}s).`);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Clip generation failed';
+      const msg = err instanceof Error ? err.message : 'Shot generation failed';
+      pushLocalLog('video', 'error', `${shotId}: ${msg}`);
       const latest = projectRef.current;
       if (latest) {
         updateProject({
-          scenes: latest.scenes.map((s) =>
-            s.id === sceneId ? { ...s, videoStatus: 'error', progress: 0, error: msg } : s
+          shots: latest.shots.map((s) =>
+            s.id === shotId ? { ...s, status: 'error', error: msg } : s
           ),
         });
       }
@@ -351,33 +317,44 @@ export default function App() {
     }
   };
 
-  const handleGenerateAllClips = async (demoMode = false) => {
+  const handleRunAllShots = async (demoMode = false) => {
     const cur = projectRef.current;
     if (!cur) return;
-    for (const s of cur.scenes) {
-      await handleGenerateClip(s.id, demoMode);
+    setIsRunningShots(true);
+    pushLocalLog(
+      'video',
+      'info',
+      `Starting Video Generation for '${cur.name}' (${cur.shots.length} shots)...`
+    );
+    try {
+      const shotIds = cur.shots.map((s) => s.id);
+      for (const id of shotIds) {
+        await handleRunSingleShot(id, demoMode);
+      }
+    } finally {
+      setIsRunningShots(false);
     }
+    notify('ok', 'Shot queue run finished!');
   };
 
-  const handleImportClip = async (sceneId: string) => {
+  const handleImportShotClip = async (shotId: string) => {
     const cur = projectRef.current;
     if (!cur) return;
     const picked = await api.pickFile({
       kind: 'video',
-      copyToProject: { projectId: cur.id, subfolder: 'clips', fileNamePrefix: sceneId },
+      copyToProject: { projectId: cur.id, subfolder: 'clips', fileNamePrefix: shotId },
     });
     if (!picked) return;
-    const isImage = /\.(png|jpe?g|webp)$/i.test(picked.fileName);
-    const updated: StoryProject = {
+    const updated: FlowProject = {
       ...cur,
-      scenes: cur.scenes.map((s) =>
-        s.id === sceneId
+      shots: cur.shots.map((s) =>
+        s.id === shotId
           ? {
               ...s,
-              ...(isImage
-                ? { imagePath: picked.filePath, imageUrl: picked.fileUrl, videoPath: undefined, videoUrl: undefined }
-                : { videoPath: picked.filePath, videoUrl: picked.fileUrl }),
-              videoStatus: 'ready',
+              videoPath: picked.filePath,
+              videoUrl: picked.fileUrl,
+              actualDurationSec: picked.durationSec || s.durationSec,
+              status: 'ready',
               progress: 100,
               error: undefined,
             }
@@ -385,69 +362,58 @@ export default function App() {
       ),
     };
     const saved = await api.saveProject(updated);
-    setActiveProject(saved);
-    notify('ok', `Imported ${picked.fileName}`);
+    commitProject(saved);
+    notify('ok', `Attached ${picked.fileName} to ${shotId}`);
   };
 
-  // Stage 4: Voiceover & BGM
-  const handleGenerateVoiceover = async (sceneId: string) => {
+  const handleChangeFolder = async () => {
+    const picked = await api.pickFile({ kind: 'directory' });
+    if (picked?.filePath) {
+      updateProject({ downloadFolder: picked.filePath });
+      notify('ok', `Story download folder updated: ${picked.filePath}`);
+    }
+  };
+
+  const handleScanFolder = async () => {
     const cur = projectRef.current;
     if (!cur) return;
-    const scene = cur.scenes.find((s) => s.id === sceneId);
-    if (!scene) return;
-
-    updateProject({
-      scenes: cur.scenes.map((s) => (s.id === sceneId ? { ...s, audioStatus: 'generating' } : s)),
-    });
-
-    try {
-      const res = await api.generateVoiceover({
-        projectId: cur.id,
-        scene,
-        voiceId: cur.audio.voiceId,
-        rate: cur.audio.rate,
-        pitch: cur.audio.pitch,
-      });
-      const latest = projectRef.current;
-      if (!latest) return;
-      const updated: StoryProject = {
-        ...latest,
-        scenes: latest.scenes.map((s) =>
-          s.id === sceneId
-            ? {
-                ...s,
-                audioPath: res.audioPath,
-                audioUrl: res.audioUrl,
-                audioDurationSec: res.audioDurationSec,
-                audioStatus: 'ready',
-              }
-            : s
-        ),
+    const found = await api.scanFolderClips(cur.downloadFolder);
+    if (found.length === 0) {
+      notify('info', 'No MP4 clips found in story download folder yet.');
+      return;
+    }
+    const nextShots = cur.shots.map((s, idx) => {
+      const byName = found.find((f) => f.fileName.toLowerCase().includes(s.id.toLowerCase()));
+      const match = byName || found[idx];
+      if (!match) return s;
+      return {
+        ...s,
+        videoPath: match.filePath,
+        videoUrl: match.videoUrl,
+        actualDurationSec: match.durationSec || s.durationSec,
+        fileSizeBytes: match.sizeBytes,
+        status: 'ready' as const,
       };
-      const saved = await api.saveProject(updated);
-      setActiveProject(saved);
-    } catch (err) {
-      const latest = projectRef.current;
-      if (latest) {
-        updateProject({
-          scenes: latest.scenes.map((s) =>
-            s.id === sceneId ? { ...s, audioStatus: 'error' } : s
-          ),
-        });
-      }
-      notify('error', err instanceof Error ? err.message : 'Voiceover synthesis failed');
-    }
+    });
+    const saved = await api.saveProject({ ...cur, shots: nextShots });
+    commitProject(saved);
+    notify('ok', `Linked ${found.length} MP4 clips from folder!`);
   };
 
-  const handleGenerateAllVoiceovers = async () => {
-    const cur = projectRef.current;
-    if (!cur) return;
-    for (const s of cur.scenes) {
-      await handleGenerateVoiceover(s.id);
-    }
-    notify('ok', 'All scene voiceovers generated!');
+  const handlePauseToggle = async () => {
+    const res = await api.pauseEngine(!isPaused);
+    setIsPaused(res.paused);
   };
 
+  const handleStopEngine = async () => {
+    await api.stopEngine();
+    setIsRunningChars(false);
+    setIsRunningShots(false);
+    setIsPaused(false);
+    notify('info', 'Stopped Google Flow automation engine.');
+  };
+
+  // Tab 5: Editor Audio/Watermark/Export
   const handleUploadBgm = async () => {
     const cur = projectRef.current;
     if (!cur) return;
@@ -456,14 +422,11 @@ export default function App() {
       copyToProject: { projectId: cur.id, subfolder: 'audio', fileNamePrefix: 'bgm' },
     });
     if (!picked) return;
-    updateProject({
-      audio: { ...cur.audio, bgmPath: picked.filePath, bgmName: picked.fileName },
-    });
-    notify('ok', `Background music attached: ${picked.fileName}`);
+    updateProject({ audio: { ...cur.audio, bgmPath: picked.filePath, bgmName: picked.fileName } });
+    notify('ok', `BGM added: ${picked.fileName}`);
   };
 
-  // Stage 5: Final FFmpeg Export
-  const handlePickWatermarkImage = async () => {
+  const handleUploadWatermarkImage = async () => {
     const cur = projectRef.current;
     if (!cur) return;
     const picked = await api.pickFile({
@@ -471,47 +434,33 @@ export default function App() {
       copyToProject: { projectId: cur.id, subfolder: 'images', fileNamePrefix: 'watermark' },
     });
     if (!picked) return;
-    updateProject({
-      exportConfig: { ...cur.exportConfig, watermarkImagePath: picked.filePath },
-    });
+    updateProject({ watermark: { ...cur.watermark, imagePath: picked.filePath } });
+    notify('ok', `Watermark logo attached: ${picked.fileName}`);
   };
 
   const handleExportVideo = async () => {
     const cur = projectRef.current;
     if (!cur) return;
     setIsExporting(true);
-    setRenderLogs([]);
     setExportedVideoUrl(undefined);
     setRenderProgress({
       projectId: cur.id,
       stage: 'preparing',
-      percent: 4,
-      message: 'Starting FFmpeg export pipeline...',
+      percent: 5,
+      message: 'Starting Flow Editor FFmpeg render...',
     });
-
     try {
-      const savedFirst = await api.saveProject(cur);
-      const res = await api.exportVideo(savedFirst);
-      setActiveProject(res.project);
+      const saved = await api.saveProject(cur);
+      const res = await api.exportVideo(saved);
+      commitProject(res.project);
       setExportedVideoUrl(res.videoUrl);
       notify('ok', `Final video exported: ${res.outputPath}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Export failed';
-      setRenderProgress({
-        projectId: cur.id,
-        stage: 'error',
-        percent: 0,
-        message: msg,
-      });
+      setRenderProgress({ projectId: cur.id, stage: 'error', percent: 0, message: msg });
       notify('error', msg);
     } finally {
       setIsExporting(false);
-    }
-  };
-
-  const handleRevealExport = async () => {
-    if (activeProject?.lastExportPath) {
-      await api.revealPath(activeProject.lastExportPath);
     }
   };
 
@@ -519,97 +468,126 @@ export default function App() {
     return (
       <div className="studio-shell" style={{ display: 'grid', placeItems: 'center' }}>
         <div style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
-          Loading Flow Video Studio...
+          Loading Flow Video Studio v2.0...
         </div>
       </div>
     );
   }
 
-  const hasApiKey = Boolean(settings?.geminiApiKey?.trim() || settings?.falApiKey?.trim());
-
   return (
     <div className="studio-shell">
       <TitleBar
         project={activeProject}
-        activeStage={activeStage}
-        onSelectStage={setActiveStage}
+        activeTab={activeTab}
+        bridgeStatus={bridgeStatus}
+        onSelectTab={setActiveTab}
         onOpenProjects={() => setShowProjects(true)}
-        onOpenSettings={() => setShowSettings(true)}
-        hasApiKey={hasApiKey}
-        health={health}
+        onRefreshBridge={async () => {
+          const st = await api.getBridgeStatus();
+          if (st) setBridgeStatus(st);
+        }}
       />
 
       <main className="studio-main">
-        {activeStage === 'story' && (
-          <StageStory
+        {activeTab === 'storyboard' && (
+          <TabStoryboard
             project={activeProject}
-            isGenerating={isGeneratingStory}
             onUpdateProject={updateProject}
-            onGenerateStory={handleGenerateStory}
-            onNextStage={() => setActiveStage('characters')}
+            onNotify={notify}
+            onNextTab={() => setActiveTab('characters')}
           />
         )}
 
-        {activeStage === 'characters' && (
-          <StageCharacters
+        {activeTab === 'characters' && (
+          <TabCharacters
             project={activeProject}
+            bridgeStatus={bridgeStatus}
+            logs={logs}
+            isRunning={isRunningChars}
+            isPaused={isPaused}
             onUpdateProject={updateProject}
-            onGeneratePortrait={handleGeneratePortrait}
-            onUploadPortrait={handleUploadPortrait}
-            onGenerateAllPortraits={handleGenerateAllPortraits}
-            onNextStage={() => setActiveStage('scenes')}
+            onRunAllCharacters={handleRunAllCharacters}
+            onRunSingleCharacter={handleRunSingleCharacter}
+            onPauseToggle={handlePauseToggle}
+            onStopEngine={handleStopEngine}
+            onSaveToLibrary={handleSaveToLibrary}
+            onNextTab={() => setActiveTab('engine')}
           />
         )}
 
-        {activeStage === 'scenes' && (
-          <StageScenes
-            project={activeProject}
-            onUpdateProject={updateProject}
-            onGenerateClip={handleGenerateClip}
-            onGenerateAllClips={handleGenerateAllClips}
-            onImportClip={handleImportClip}
-            onNextStage={() => setActiveStage('audio')}
+        {activeTab === 'library' && (
+          <TabLibrary
+            libraryChars={libraryChars}
+            onImportIntoStory={handleImportLibCharIntoStory}
+            onUploadToFlow={handleUploadCharToFlow}
+            onDeleteLibraryChar={handleDeleteLibraryChar}
           />
         )}
 
-        {activeStage === 'audio' && (
-          <StageAudio
+        {activeTab === 'engine' && (
+          <TabVideoEngine
             project={activeProject}
-            voices={voices}
+            bridgeStatus={bridgeStatus}
+            logs={logs}
+            isRunning={isRunningShots}
+            isPaused={isPaused}
             onUpdateProject={updateProject}
-            onGenerateVoiceover={handleGenerateVoiceover}
-            onGenerateAllVoiceovers={handleGenerateAllVoiceovers}
-            onUploadBgm={handleUploadBgm}
-            onNextStage={() => setActiveStage('export')}
+            onRunAllShots={handleRunAllShots}
+            onRunSingleShot={handleRunSingleShot}
+            onImportShotClip={handleImportShotClip}
+            onChangeFolder={handleChangeFolder}
+            onOpenFolder={async () => {
+              await api.openPath(activeProject.downloadFolder);
+            }}
+            onScanFolder={handleScanFolder}
+            onPauseToggle={handlePauseToggle}
+            onStopEngine={handleStopEngine}
+            onOpenEditor={() => setActiveTab('editor')}
           />
         )}
 
-        {activeStage === 'export' && (
-          <StageExport
+        {activeTab === 'editor' && (
+          <TabFlowEditor
             project={activeProject}
             isExporting={isExporting}
             renderProgress={renderProgress}
-            renderLogs={renderLogs}
             exportedVideoUrl={exportedVideoUrl}
             onUpdateProject={updateProject}
-            onPickWatermarkImage={handlePickWatermarkImage}
+            onUploadBgm={handleUploadBgm}
+            onUploadWatermarkImage={handleUploadWatermarkImage}
+            onImportShotClip={handleImportShotClip}
             onExportVideo={handleExportVideo}
-            onRevealExport={handleRevealExport}
+            onOpenExport={async () => {
+              if (activeProject.lastExportPath) await api.openPath(activeProject.lastExportPath);
+            }}
+          />
+        )}
+
+        {activeTab === 'hub' && settings && (
+          <TabAutomationHub
+            bridgeStatus={bridgeStatus}
+            settings={settings}
+            health={health}
+            onRefreshBridge={async () => {
+              const st = await api.getBridgeStatus();
+              if (st) setBridgeStatus(st);
+              notify('info', st?.extensionConnected ? 'Bridge & Chrome Ready!' : 'Waiting for Chrome Extension...');
+            }}
+            onOpenExtensionFolder={async () => {
+              const p = await api.openExtensionFolder();
+              if (p) notify('ok', `Opened extension folder: ${p}`);
+            }}
+            onOpenFlowWebsite={async () => {
+              await api.openExternal('https://flow.google.com');
+            }}
+            onSaveSettings={async (patch) => {
+              const saved = await api.saveSettings(patch);
+              setSettings(saved);
+              notify('ok', 'Automation Hub settings saved.');
+            }}
           />
         )}
       </main>
-
-      {showSettings && settings && (
-        <SettingsModal
-          settings={settings}
-          health={health}
-          onSave={(saved) => {
-            setSettings(saved);
-            notify('ok', 'Studio API settings saved.');
-          }}
-          onClose={() => setShowSettings(false)}
-        />
-      )}
 
       {showProjects && (
         <ProjectDrawer

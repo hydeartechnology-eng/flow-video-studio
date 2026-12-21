@@ -1,117 +1,148 @@
 import {
   Clapperboard,
   FolderOpen,
-  Settings,
-  Sparkles,
+  FileText,
   Users,
+  UploadCloud,
   Film,
-  Mic,
-  Download,
+  Scissors,
+  Puzzle,
   ChevronDown,
-  Check,
+  RefreshCw,
 } from 'lucide-react';
-import type { StoryProject, StudioStage, SystemHealth } from '../shared/types';
+import type { BridgeStatus, FlowProject, StudioTab } from '../shared/types';
 
 interface TitleBarProps {
-  project: StoryProject;
-  activeStage: StudioStage;
-  onSelectStage: (stage: StudioStage) => void;
+  project: FlowProject;
+  activeTab: StudioTab;
+  bridgeStatus: BridgeStatus | null;
+  onSelectTab: (tab: StudioTab) => void;
   onOpenProjects: () => void;
-  onOpenSettings: () => void;
-  hasApiKey: boolean;
-  health: SystemHealth | null;
+  onRefreshBridge: () => void;
 }
 
-const STAGES: Array<{ id: StudioStage; num: string; label: string; icon: typeof Sparkles }> = [
-  { id: 'story', num: '1', label: 'Story & Script', icon: Sparkles },
-  { id: 'characters', num: '2', label: 'Characters', icon: Users },
-  { id: 'scenes', num: '3', label: 'Scenes & Clips', icon: Film },
-  { id: 'audio', num: '4', label: 'Voice & Subs', icon: Mic },
-  { id: 'export', num: '5', label: 'Timeline & Export', icon: Download },
+const TABS: Array<{ id: StudioTab; label: string; icon: typeof FileText }> = [
+  { id: 'storyboard', label: '1. Master Prompt & Storyboard', icon: FileText },
+  { id: 'characters', label: '2. Character Diffusion Studio', icon: Users },
+  { id: 'library', label: '3. Character Library & Uploader', icon: UploadCloud },
+  { id: 'engine', label: '4. Video Generation Engine', icon: Film },
+  { id: 'editor', label: '5. Flow Editor', icon: Scissors },
+  { id: 'hub', label: '6. Google Flow Automation Hub', icon: Puzzle },
 ];
 
 export function TitleBar({
   project,
-  activeStage,
-  onSelectStage,
+  activeTab,
+  bridgeStatus,
+  onSelectTab,
   onOpenProjects,
-  onOpenSettings,
-  hasApiKey,
-  health,
+  onRefreshBridge,
 }: TitleBarProps) {
-  const isStageComplete = (id: StudioStage): boolean => {
-    if (id === 'story') return project.scenes.length > 0;
-    if (id === 'characters')
-      return project.characters.length > 0 && project.characters.some((c) => c.consistencyLocked);
-    if (id === 'scenes')
-      return project.scenes.length > 0 && project.scenes.every((s) => Boolean(s.videoPath || s.imagePath));
-    if (id === 'audio')
-      return project.scenes.length > 0 && project.scenes.every((s) => Boolean(s.audioPath));
-    if (id === 'export') return Boolean(project.lastExportPath);
-    return false;
-  };
+  const ready = Boolean(bridgeStatus?.bridgeListening && bridgeStatus?.extensionConnected);
 
   return (
-    <header className="studio-topbar">
-      <div className="brand-group">
-        <div className="brand-mark" aria-hidden="true">
-          <Clapperboard size={18} strokeWidth={2.4} />
+    <header style={{ background: 'var(--bg-panel)', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
+      {/* Top Row */}
+      <div className="studio-topbar" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
+        <div className="brand-group" style={{ minWidth: 260 }}>
+          <div className="brand-mark" aria-hidden="true">
+            <Clapperboard size={18} strokeWidth={2.4} />
+          </div>
+          <div className="brand-meta">
+            <span className="brand-title">Flow Video Studio</span>
+            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              Storyboard · Autonomous Google Flow Automation · Clip Merger
+            </span>
+          </div>
         </div>
-        <div className="brand-meta">
-          <span className="brand-title">Flow Video Studio</span>
+
+        <button
+          id="btn-open-projects"
+          type="button"
+          className="btn btn-secondary btn-sm"
+          onClick={onOpenProjects}
+          title="Switch or create story project"
+        >
+          <FolderOpen size={14} color="#f59e0b" />
+          <span style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {project.name}
+          </span>
+          <ChevronDown size={13} />
+        </button>
+
+        <div className="topbar-actions" style={{ minWidth: 'auto', gap: 8 }}>
           <button
-            id="btn-open-projects"
+            id="btn-bridge-status"
             type="button"
-            className="project-selector-btn"
-            onClick={onOpenProjects}
-            title="Switch or manage projects"
+            className="status-chip"
+            style={{
+              cursor: 'pointer',
+              borderColor: ready ? 'rgba(16, 185, 129, 0.45)' : 'var(--border-default)',
+              color: ready ? '#6ee7b7' : 'var(--text-secondary)',
+            }}
+            onClick={() => {
+              onRefreshBridge();
+              onSelectTab('hub');
+            }}
+            title={
+              ready
+                ? `Connected to ${bridgeStatus?.activeFlowTabUrl || 'Chrome'}`
+                : 'Open Tab 6 to connect Chrome Extension'
+            }
           >
-            <FolderOpen size={12} />
-            <span className="project-selector-name">{project.name}</span>
-            <ChevronDown size={12} />
+            <span className={`status-dot ${ready ? 'ok' : 'warn'}`} />
+            <span>{ready ? 'Bridge & Chrome Ready' : 'Extension Offline'}</span>
+            <RefreshCw size={11} />
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => onSelectTab('editor')}
+          >
+            <Scissors size={13} color="#38bdf8" />
+            <span>Flow Editor</span>
           </button>
         </div>
       </div>
 
-      <nav className="pipeline-stepper" aria-label="Video production pipeline">
-        {STAGES.map((stage) => {
-          const Icon = stage.icon;
-          const active = activeStage === stage.id;
-          const done = !active && isStageComplete(stage.id);
+      {/* 6-Tab Navigation Strip */}
+      <nav
+        aria-label="Google Flow Studio workflow"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 4,
+          padding: '6px 14px',
+          overflowX: 'auto',
+          background: '#0f1116',
+        }}
+      >
+        {TABS.map((t) => {
+          const Icon = t.icon;
+          const active = activeTab === t.id;
           return (
             <button
-              key={stage.id}
-              id={`stage-tab-${stage.id}`}
+              key={t.id}
+              id={`tab-${t.id}`}
               type="button"
-              className={`stage-tab ${active ? 'active' : ''} ${done ? 'complete' : ''}`}
-              onClick={() => onSelectStage(stage.id)}
+              className={`stage-tab ${active ? 'active' : ''}`}
+              style={
+                active
+                  ? {
+                      borderColor: 'var(--accent-border)',
+                      color: '#fcd34d',
+                    }
+                  : undefined
+              }
+              onClick={() => onSelectTab(t.id)}
             >
-              <span className="stage-num">{done ? <Check size={12} strokeWidth={2.8} /> : stage.num}</span>
               <Icon size={14} />
-              <span>{stage.label}</span>
+              <span>{t.label}</span>
             </button>
           );
         })}
       </nav>
-
-      <div className="topbar-actions">
-        <div
-          className="status-chip"
-          title={health?.ffmpegPath || 'FFmpeg engine status'}
-        >
-          <span className={`status-dot ${hasApiKey ? 'ok' : 'warn'}`} />
-          <span>{hasApiKey ? 'API Ready' : 'Demo Mode'}</span>
-        </div>
-        <button
-          id="btn-open-settings"
-          type="button"
-          className="btn btn-secondary btn-sm"
-          onClick={onOpenSettings}
-        >
-          <Settings size={14} />
-          <span>API Keys</span>
-        </button>
-      </div>
     </header>
   );
 }

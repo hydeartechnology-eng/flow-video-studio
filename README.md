@@ -1,29 +1,51 @@
-# Flow Video Studio v1.0.0
+# Flow Video Studio v2.0.0
 
-An end-to-end **AI Story-to-Video Desktop Studio** built with **Electron, React, TypeScript, Free Edge TTS, and bundled FFmpeg**.
+**Google Flow Automation Suite + Companion Chrome Extension (CDP Bridge) + Moving Watermark FFmpeg Video Merger** — built with Electron, React, TypeScript, and bundled FFmpeg/FFprobe.
 
-Go from a single story idea to a finished, subtitled, watermarked 1080p/4K MP4 video — with locked **Character Consistency** across every scene.
-
-## Complete 5-Stage Pipeline
-
-1. **Story & Script Studio**: Enter a topic in Hindi, Hinglish, or English, choose a visual style preset (`Cinematic Realism`, `3D Animated Film`, `Anime Cinema`, `Mythological Epic`, `Neo-Noir`, `Documentary`), aspect ratio (`9:16`, `16:9`, `1:1`), and let Gemini generate a complete story, Style Bible, Character Bible, and scene-by-scene breakdown.
-2. **Character Consistency Vault**: Every character gets an immutable **Locked Identity DNA** (age, face, hairstyle, wardrobe, colors, signature accessories), a **Seed Lock**, and an AI-generated or uploaded **Reference Portrait**. These lock directly into every scene's compiled prompt and image-to-video reference input.
-3. **Scenes, AI Video Generation & Auto-Download**: Generate and auto-download clips directly into your local project folder using:
-   - **Google Veo 3** (official Gemini Veo API, with Character Reference Image support)
-   - **Fal.ai Kling 2.1 / Wan Video** (queue API + auto-download)
-   - **AI Image + Ken Burns Motion** (budget mode via Gemini Imagen / Fal Flux + FFmpeg motion)
-   - **Local Clip Import** (`.mp4`, `.mov`, `.png`, `.jpg`)
-4. **Voiceover (Free Edge TTS), Music & Subtitles**:
-   - **100% Free Neural Voiceovers** via Microsoft Edge TTS (`hi-IN-MadhurNeural`, `hi-IN-SwaraNeural`, `en-IN-PrabhatNeural`, `en-IN-NeerjaNeural`, US/UK voices) — zero API key required.
-   - Background music import with automatic voice ducking & broadcast loudness normalization (`loudnorm`).
-   - Synchronized `.ass` burn-in subtitles + `.srt` export (`Reels Bold`, `Cinema Classic`, `Minimal Clean`).
-5. **Timeline Preview & Final FFmpeg Export**:
-   - Multi-track visual timeline (Video, Voiceover, Subtitles, BGM) with live sequential playback monitor.
-   - Bundled FFmpeg renders final **720p / 1080p / 4K MP4** with Crossfade / Fade-to-Black / Cut transitions and custom Text or PNG Logo Watermark.
+Automate your own logged-in **Google Flow (`https://flow.google.com`)** subscription directly from Chrome — **zero API keys required, no login wall, no trial limit**.
 
 ---
 
-## Run on Windows (Development Mode)
+## 6-Tab Production Workflow
+
+1. **Master Prompt & Storyboard**:
+   - Paste any raw story (Hindi, Hinglish, or English) or load the built-in Comedy/Demo Story.
+   - Click **`1. Copy Chars & Env`** and paste into Gemini/ChatGPT — then paste the plain-text response back and click **Validate & Save** (zero JSON errors).
+   - Click **`2. Copy 10s Script`** and paste into Gemini/ChatGPT — then paste the shot-by-shot script (`S01_SH01`, `S01_SH02`...) back and click **Validate & Save**.
+2. **Character Diffusion Studio**:
+   - Review all characters with automatic **Narrator credit-saver detection** (skips image generation for off-screen narrators).
+   - Choose a Flow Voice (`Male Deep`, `Female Warm`, `Kids Playful`, etc.) and 4-View Turnaround prompt.
+   - Generate character portraits directly on your open Google Flow tab via Chrome Extension CDP.
+3. **Character Library & Uploader**:
+   - Global persistent character library (`~/FlowVideoStudio/library/characters/`) reusable across stories.
+   - 1-click upload of character references to Google Flow.
+4. **Video Generation Engine**:
+   - Shot queue (`S01_SH01`, `S01_SH02`...) with character `@ingredient` tags, custom story download folder, **Generate All / Single Shot**, **Import Local MP4**, **Scan Folder**, **Pause / Stop**, and **Live Engine Logs**.
+   - Every downloaded MP4 is automatically audited with bundled **FFprobe** for video/audio stream integrity.
+5. **Flow Editor (+ Moving Watermark Studio)**:
+   - Media Pool, 4-Track Sequence (`V2 Titles`, `V1 Video`, `A1 Audio`, `A2 BGM`), live Program Monitor with **Cinema Box Speaker Badge** subtitles.
+   - Preserves native Google Flow clip audio + optional BGM Auto-Ducking (`sidechaincompress`) & `loudnorm`.
+   - **Static & Moving/Floating Watermarks**: `Static`, `Bounce (DVD-style)`, `Corner Cycle`, and `Horizontal Scroll` (text or PNG logo).
+   - Exports final **720p / 1080p / 4K MP4** + `.srt` subtitle file using bundled FFmpeg.
+6. **Google Flow Automation Hub**:
+   - Live local HTTP Bridge (`http://127.0.0.1:4789`) & Chrome Extension CDP diagnostics.
+   - 1-click **Open Extension Folder** button for instant Chrome setup.
+
+---
+
+## Quick Setup on Windows (1-Time Chrome Extension Load)
+
+1. Install and launch **`Flow_Video_Studio_Setup_v2.0.0.exe`**.
+2. Open **Tab 6 (`Google Flow Automation Hub`)** and click **`Open Extension Folder`**.
+3. Open Google Chrome and go to `chrome://extensions`.
+4. Turn ON **Developer mode** (top-right toggle).
+5. Click **Load unpacked** and select the opened `chrome-extension` folder.
+6. Open your logged-in Google Flow project (`https://flow.google.com/project/...`) in Chrome.
+7. The top-right pill in Flow Video Studio turns green: **`Bridge & Chrome Ready`**.
+
+---
+
+## Run Locally (Development)
 
 Requires **Node.js 20+**.
 
@@ -32,28 +54,10 @@ npm install
 npm run dev:desktop
 ```
 
-> **Note (npm 12+):** If `npm install` blocks postinstall scripts for `electron`, `ffmpeg-static`, or `esbuild`, run:
-> ```bash
-> npm install-scripts approve electron ffmpeg-static esbuild
-> npm rebuild electron ffmpeg-static esbuild
-> ```
-
----
-
 ## Build Windows Installer (`.exe`)
-
-Run this on a Windows PC to generate `release/Flow_Video_Studio_Setup_v1.0.0.exe`:
 
 ```bash
 npm run build:win
 ```
 
-The NSIS installer bundles **FFmpeg** and **FFprobe** automatically — end users do not need to install FFmpeg or Python separately.
-
----
-
-## API Keys Setup (Inside App → "API Keys")
-
-- **Gemini API Key** (Google AI Studio): Powers Story/Character Bible generation (`gemini-2.5-flash`), Reference Portraits (`imagen-3.0-generate-002`), and Video Clips (`veo-3.0-generate-001`).
-- **Fal.ai API Key** *(Optional)*: Powers Kling 2.1, Wan Video, and Flux portraits.
-- **Voiceovers & FFmpeg Export**: Work out of the box for free with no API key!
+Builds `release/Flow_Video_Studio_Setup_v2.0.0.exe` with bundled **FFmpeg**, **FFprobe**, and the **`chrome-extension/`** folder inside app resources.

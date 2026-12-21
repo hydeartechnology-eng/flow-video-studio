@@ -1,6 +1,7 @@
 appId: com.flowvideostudio.desktop
 productName: Flow Video Studio
 copyright: Copyright © 2026 Flow Video Studio
+publish: null
 directories:
   output: release
 files:

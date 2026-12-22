@@ -3,7 +3,6 @@ import {
   ArrowRight,
   CheckCircle2,
   ClipboardCopy,
-  FileText,
   Lock,
   Sparkles,
   Users,
@@ -110,62 +109,65 @@ export function TabStoryboard({
     onNotify('ok', `Loaded full demo story (${characters.length} chars, ${environments.length} envs, ${shots.length} shots)!`);
   };
 
+  const hasStory = project.rawStoryInput.trim().length > 10;
+  const hasChars = project.characters.length > 0;
+  const hasShots = project.shots.length > 0;
+
   return (
     <div className="stage-scroll">
       <div className="stage-container">
-        {/* Status Strip */}
-        <div
-          className="panel"
-          style={{
-            padding: '11px 16px',
-            marginBottom: 18,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
-            gap: 10,
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <FileText size={16} color="#10b981" />
-            <strong style={{ fontSize: 13.5 }}>Story & Master Prompts: {project.name}</strong>
-            <span className="badge badge-ok">
-              <CheckCircle2 size={11} /> 100% Locally Cached
+        {/* Friendly 3-Step Visual Guide Banner */}
+        <div className="guide-banner">
+          <div className="guide-steps-inline">
+            <span className={`guide-pill ${hasStory ? 'done' : 'active'}`}>
+              {hasStory ? <CheckCircle2 size={13} /> : '1.'} Paste Story
             </span>
-            <span className="badge badge-gold">
-              {project.characters.length} Chars · {project.environments.length} Envs · {project.shots.length} Shots
+            <ArrowRight size={13} color="var(--text-muted)" />
+            <span className={`guide-pill ${hasChars ? 'done' : hasStory ? 'active' : ''}`}>
+              {hasChars ? <CheckCircle2 size={13} /> : '2.'} Lock Characters ({project.characters.length})
+            </span>
+            <ArrowRight size={13} color="var(--text-muted)" />
+            <span className={`guide-pill ${hasShots ? 'done' : hasChars ? 'active' : ''}`}>
+              {hasShots ? <CheckCircle2 size={13} /> : '3.'} Lock 10s Shots ({project.shots.length})
             </span>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <div className="seg-group" style={{ padding: 2 }}>
-              {(['16:9', '9:16', '1:1'] as AspectRatio[]).map((ar) => (
+              {(
+                [
+                  { id: '16:9', label: '16:9 YouTube' },
+                  { id: '9:16', label: '9:16 Reels' },
+                  { id: '1:1', label: '1:1 Square' },
+                ] as Array<{ id: AspectRatio; label: string }>
+              ).map((ar) => (
                 <button
-                  key={ar}
+                  key={ar.id}
                   type="button"
-                  className={`seg-btn ${project.aspectRatio === ar ? 'active' : ''}`}
+                  className={`seg-btn ${project.aspectRatio === ar.id ? 'active' : ''}`}
                   style={{ padding: '4px 9px', fontSize: 11.5 }}
                   onClick={() =>
                     onUpdateProject({
-                      aspectRatio: ar,
-                      exportConfig: { ...project.exportConfig, aspectRatio: ar },
+                      aspectRatio: ar.id,
+                      exportConfig: { ...project.exportConfig, aspectRatio: ar.id },
                     })
                   }
                 >
-                  {ar}
+                  {ar.label}
                 </button>
               ))}
             </div>
-            {project.characters.length > 0 && (
+            {hasChars && (
               <button id="btn-goto-tab2" type="button" className="btn btn-primary btn-sm" onClick={onNextTab}>
-                <span>Character Studio</span>
+                <span>Next: Characters</span>
                 <ArrowRight size={14} />
               </button>
             )}
           </div>
         </div>
 
-        {/* 2-Pane Split matching original Flow Video Studio */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 18, alignItems: 'stretch' }}>
+        {/* 2-Pane Responsive Split */}
+        <div className="storyboard-split">
           {/* LEFT: Raw Story Input */}
           <section className="panel" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="panel-header" style={{ marginBottom: 0 }}>

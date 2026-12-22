@@ -177,8 +177,17 @@ export function TabVideoEngine({
           </div>
         </div>
 
+        {/* Friendly Chrome Offline Hint */}
+        {!bridgeStatus?.extensionConnected && (
+          <div className="notice-banner">
+            <span>
+              <strong>Tip:</strong> Google Flow par real clips banane ke liye <strong>Tab 6 (Chrome Connect)</strong> mein extension connect karein — ya neeche <strong>Demo Clips</strong> se FFmpeg merger test kar sakte hain.
+            </span>
+          </div>
+        )}
+
         {/* Split: Shot Queue (Left) + Live Video Engine Logs (Right) */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 440px', gap: 18, alignItems: 'start' }}>
+        <div className="engine-split">
           {/* Shot Queue */}
           <section className="panel" style={{ padding: 14 }}>
             <div className="panel-header" style={{ marginBottom: 12 }}>

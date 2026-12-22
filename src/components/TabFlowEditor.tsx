@@ -187,8 +187,81 @@ export function TabFlowEditor({
           </div>
         </div>
 
+        {/* 1-Click Creator Format Presets */}
+        <div className="quick-preset-row">
+          {(
+            [
+              {
+                id: 'yt',
+                title: 'YouTube 16:9 Cinema',
+                sub: '1080p · Cinema Box subtitles · Crossfade',
+                active:
+                  project.exportConfig.aspectRatio === '16:9' &&
+                  project.subtitles.preset === 'cinema-box',
+                apply: () =>
+                  onUpdateProject({
+                    aspectRatio: '16:9',
+                    exportConfig: {
+                      ...project.exportConfig,
+                      aspectRatio: '16:9',
+                      resolution: '1080p',
+                      transition: 'crossfade',
+                    },
+                    subtitles: { ...project.subtitles, enabled: true, preset: 'cinema-box' },
+                  }),
+              },
+              {
+                id: 'reels',
+                title: 'Reels / Shorts 9:16 Bold',
+                sub: '1080p vertical · Bold yellow hooks · Fast cut',
+                active:
+                  project.exportConfig.aspectRatio === '9:16' &&
+                  project.subtitles.preset === 'reels-bold',
+                apply: () =>
+                  onUpdateProject({
+                    aspectRatio: '9:16',
+                    exportConfig: {
+                      ...project.exportConfig,
+                      aspectRatio: '9:16',
+                      resolution: '1080p',
+                      transition: 'cut',
+                    },
+                    subtitles: { ...project.subtitles, enabled: true, preset: 'reels-bold' },
+                  }),
+              },
+              {
+                id: 'square',
+                title: 'Square 1:1 Social',
+                sub: '1080x1080 · Minimal clean captions · Crossfade',
+                active: project.exportConfig.aspectRatio === '1:1',
+                apply: () =>
+                  onUpdateProject({
+                    aspectRatio: '1:1',
+                    exportConfig: {
+                      ...project.exportConfig,
+                      aspectRatio: '1:1',
+                      resolution: '1080p',
+                      transition: 'crossfade',
+                    },
+                    subtitles: { ...project.subtitles, enabled: true, preset: 'minimal-clean' },
+                  }),
+              },
+            ] as const
+          ).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className={`quick-preset-card ${p.active ? 'active' : ''}`}
+              onClick={p.apply}
+            >
+              <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--text-primary)' }}>{p.title}</div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>{p.sub}</div>
+            </button>
+          ))}
+        </div>
+
         {/* Main Editor Grid: Media Pool (Left) + Program Monitor (Right) */}
-        <div style={{ display: 'grid', gridTemplateColumns: '380px 1fr', gap: 16, alignItems: 'stretch' }}>
+        <div className="split-2" style={{ alignItems: 'stretch' }}>
           {/* LEFT: Media Pool OR Moving Watermark Controls */}
           {subMode === 'timeline' ? (
             <section className="panel" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>

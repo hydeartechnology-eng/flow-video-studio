@@ -1,14 +1,15 @@
 import {
-  Clapperboard,
-  FolderOpen,
-  FileText,
-  Users,
-  UploadCloud,
-  Film,
-  Scissors,
-  Puzzle,
+  Check,
   ChevronDown,
+  Clapperboard,
+  FileText,
+  Film,
+  FolderOpen,
+  Puzzle,
   RefreshCw,
+  Scissors,
+  UploadCloud,
+  Users,
 } from 'lucide-react';
 import type { BridgeStatus, FlowProject, StudioTab } from '../shared/types';
 
@@ -21,13 +22,13 @@ interface TitleBarProps {
   onRefreshBridge: () => void;
 }
 
-const TABS: Array<{ id: StudioTab; label: string; icon: typeof FileText }> = [
-  { id: 'storyboard', label: '1. Master Prompt & Storyboard', icon: FileText },
-  { id: 'characters', label: '2. Character Diffusion Studio', icon: Users },
-  { id: 'library', label: '3. Character Library & Uploader', icon: UploadCloud },
-  { id: 'engine', label: '4. Video Generation Engine', icon: Film },
-  { id: 'editor', label: '5. Flow Editor', icon: Scissors },
-  { id: 'hub', label: '6. Google Flow Automation Hub', icon: Puzzle },
+const TABS: Array<{ id: StudioTab; num: string; label: string; hint: string; icon: typeof FileText }> = [
+  { id: 'storyboard', num: '1', label: 'Story & Script', hint: 'Paste story & parse 10s shots', icon: FileText },
+  { id: 'characters', num: '2', label: 'Characters', hint: 'Voices & 4-view reference sheets', icon: Users },
+  { id: 'library', num: '3', label: 'Saved Library', hint: 'Reuse characters across stories', icon: UploadCloud },
+  { id: 'engine', num: '4', label: 'Generate Videos', hint: 'Auto-create & download clips on Flow', icon: Film },
+  { id: 'editor', num: '5', label: 'Edit & Export', hint: 'Subtitles, moving watermark & MP4', icon: Scissors },
+  { id: 'hub', num: '6', label: 'Chrome Connect', hint: '1-minute Google Flow bridge setup', icon: Puzzle },
 ];
 
 export function TitleBar({
@@ -39,19 +40,49 @@ export function TitleBar({
   onRefreshBridge,
 }: TitleBarProps) {
   const ready = Boolean(bridgeStatus?.bridgeListening && bridgeStatus?.extensionConnected);
+  const readyShots = project.shots.filter((s) => s.status === 'ready').length;
+
+  const getTabMeta = (id: StudioTab): { complete: boolean; badge?: string } => {
+    if (id === 'storyboard') {
+      return {
+        complete: project.characters.length > 0 && project.shots.length > 0,
+        badge: project.shots.length > 0 ? `${project.shots.length}` : undefined,
+      };
+    }
+    if (id === 'characters') {
+      const done = project.characters.filter((c) => c.status === 'ready' || c.flowSynced || c.isNarrator).length;
+      return {
+        complete: project.characters.length > 0 && done === project.characters.length,
+        badge: project.characters.length > 0 ? `${project.characters.length}` : undefined,
+      };
+    }
+    if (id === 'engine') {
+      return {
+        complete: project.shots.length > 0 && readyShots === project.shots.length,
+        badge: project.shots.length > 0 ? `${readyShots}/${project.shots.length}` : undefined,
+      };
+    }
+    if (id === 'editor') {
+      return { complete: Boolean(project.lastExportPath) };
+    }
+    if (id === 'hub') {
+      return { complete: ready };
+    }
+    return { complete: false };
+  };
 
   return (
     <header style={{ background: 'var(--bg-panel)', borderBottom: '1px solid var(--border-subtle)', flexShrink: 0 }}>
-      {/* Top Row */}
+      {/* Clean Top Studio Bar */}
       <div className="studio-topbar" style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-        <div className="brand-group" style={{ minWidth: 260 }}>
+        <div className="brand-group" style={{ minWidth: 230 }}>
           <div className="brand-mark" aria-hidden="true">
             <Clapperboard size={18} strokeWidth={2.4} />
           </div>
           <div className="brand-meta">
             <span className="brand-title">Flow Video Studio</span>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-              Storyboard · Autonomous Google Flow Automation · Clip Merger
+              Story → Google Flow Clips → Final MP4
             </span>
           </div>
         </div>
@@ -64,7 +95,7 @@ export function TitleBar({
           title="Switch or create story project"
         >
           <FolderOpen size={14} color="#f59e0b" />
-          <span style={{ maxWidth: 180, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span style={{ maxWidth: 190, overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {project.name}
           </span>
           <ChevronDown size={13} />
@@ -77,8 +108,8 @@ export function TitleBar({
             className="status-chip"
             style={{
               cursor: 'pointer',
-              borderColor: ready ? 'rgba(16, 185, 129, 0.45)' : 'var(--border-default)',
-              color: ready ? '#6ee7b7' : 'var(--text-secondary)',
+              borderColor: ready ? 'rgba(16, 185, 129, 0.45)' : 'rgba(245, 158, 11, 0.4)',
+              color: ready ? '#6ee7b7' : '#fcd34d',
             }}
             onClick={() => {
               onRefreshBridge();
@@ -87,33 +118,33 @@ export function TitleBar({
             title={
               ready
                 ? `Connected to ${bridgeStatus?.activeFlowTabUrl || 'Chrome'}`
-                : 'Open Tab 6 to connect Chrome Extension'
+                : 'Click to connect Chrome Extension in 1 minute'
             }
           >
             <span className={`status-dot ${ready ? 'ok' : 'warn'}`} />
-            <span>{ready ? 'Bridge & Chrome Ready' : 'Extension Offline'}</span>
+            <span>{ready ? 'Chrome Connected' : 'Connect Chrome'}</span>
             <RefreshCw size={11} />
           </button>
 
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
+            className="btn btn-primary btn-sm"
             onClick={() => onSelectTab('editor')}
           >
-            <Scissors size={13} color="#38bdf8" />
-            <span>Flow Editor</span>
+            <Scissors size={13} />
+            <span>Export Studio</span>
           </button>
         </div>
       </div>
 
-      {/* 6-Tab Navigation Strip */}
+      {/* Friendly Guided 6-Step Strip */}
       <nav
         aria-label="Google Flow Studio workflow"
         style={{
           display: 'flex',
           alignItems: 'center',
-          gap: 4,
-          padding: '6px 14px',
+          gap: 6,
+          padding: '7px 14px',
           overflowX: 'auto',
           background: '#0f1116',
         }}
@@ -121,12 +152,14 @@ export function TitleBar({
         {TABS.map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
+          const meta = getTabMeta(t.id);
           return (
             <button
               key={t.id}
               id={`tab-${t.id}`}
               type="button"
-              className={`stage-tab ${active ? 'active' : ''}`}
+              className={`stage-tab ${active ? 'active' : ''} ${meta.complete ? 'complete' : ''}`}
+              title={t.hint}
               style={
                 active
                   ? {
@@ -137,8 +170,25 @@ export function TitleBar({
               }
               onClick={() => onSelectTab(t.id)}
             >
-              <Icon size={14} />
+              <span className="stage-num">
+                {meta.complete && !active ? <Check size={11} strokeWidth={3} /> : t.num}
+              </span>
+              <Icon size={13} />
               <span>{t.label}</span>
+              {meta.badge && (
+                <span
+                  style={{
+                    fontFamily: 'var(--font-mono)',
+                    fontSize: 10,
+                    padding: '1px 5px',
+                    borderRadius: 99,
+                    background: active ? 'rgba(245, 158, 11, 0.2)' : 'rgba(255, 255, 255, 0.07)',
+                    color: active ? '#fcd34d' : 'var(--text-secondary)',
+                  }}
+                >
+                  {meta.badge}
+                </span>
+              )}
             </button>
           );
         })}
